@@ -115,7 +115,10 @@ def load_settings(config_dir: str | Path | None = None) -> Settings:
         ut = _read(d / "instagram-multiplier-users.txt")
         if ut and not users_text:
             users_text = ut
-        for ln in _read(d / "instagram-multiplier.env").splitlines():
+    env_files = [Path(os.environ.get("IG_MULT_ENV") or "/etc/shahrah/ig-mult.env")]
+    env_files.extend(d / "instagram-multiplier.env" for d in dirs)
+    for env_file in env_files:
+        for ln in _read(env_file).splitlines():
             s = ln.strip()
             if not s or s.startswith("#") or "=" not in s:
                 continue
