@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 CFG_PATH = Path(os.environ.get("IG_WEB_CFG", "/etc/ig-mult-web/config.env"))
 ENV_FILE = Path(os.environ.get("IG_MULT_ENV", "/etc/shahrah/ig-mult.env"))
 ENV_LOCK = Path("/etc/shahrah/.ig-mult.env.lock")
+CONTROL_ONLY = os.environ.get("IG_MULT_CONTROL_ONLY") == "1"
 PBKDF_ITERS = 200_000
 LOGIN_WINDOW = 60.0
 LOGIN_MAX = 12
@@ -276,6 +277,7 @@ def settings_payload() -> dict:
     return {
         "multiplier": st.multiplier,
         "domains": list(st.domains),
+        "enabled": st.enabled,
         "domains_text": ",".join(st.domains),
         "user_count": len(st.user_ids),
         "users_file": str(users),
@@ -306,7 +308,7 @@ def parse_domains(raw: str) -> list[str]:
     return seen
 
 
-def save_env(multiplier: float, domains: list[str]) -> None:
+def save_env(multiplier: float, domains: list[str], *, enabled: bool | None = None) -> None:
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     fh = open(ENV_LOCK, "a+")
     try:
@@ -331,6 +333,10 @@ def save_env(multiplier: float, domains: list[str]) -> None:
             out.append(f"INSTAGRAM_MULTIPLIER={multiplier:g}")
         if not seen_d:
             out.append("INSTAGRAM_DOMAINS=" + ",".join(domains))
+        if enabled is not None:
+            key = "INSTAGRAM_MULTIPLIER_ENABLED="
+            out = [line for line in out if not line.strip().startswith(key)]
+            out.append(f"{key}{int(enabled)}")
         text = "\n".join(out) + "\n"
         tmp = ENV_FILE.with_suffix(".env.tmp")
         tmp.write_text(text)
@@ -341,6 +347,8 @@ def save_env(multiplier: float, domains: list[str]) -> None:
 
 
 def run_export() -> str:
+    if CONTROL_ONLY:
+        return "اعمال روی خروجی‌ها از این پنل هنوز متصل نیست."
     cli = load_cli()
     if not _export_lock.acquire(blocking=False):
         raise cli.CliError("یک export دیگر در حال اجراست. کمی صبر کنید.")
@@ -574,6 +582,7 @@ th { color:var(--mut); font-weight:700; }
     <textarea id="domains" spellcheck="false"></textarea>
     <p class="hint">همین لیست هم اینستا است، هم یوتیوب/تلگرام/واتس‌اپ (geosite)، هم سایت‌هایی مثل pornhub/xnxx/xvideos، اگر در فایل زنده باشند. مسیر اینترنت همان بک‌هال فعلی است.</p>
     <div class="row" style="margin-top:12px">
+      <button class="danger" id="toggle-mult" type="button" disabled>توقف ضریب برای همه</button>
       <button class="btn" id="save-mult" type="button">ذخیره ضریب</button>
       <button class="btn" id="save-dom" type="button">ذخیره دامنه و اعمال</button>
     </div>
@@ -775,10 +784,30 @@ async function loadStats(){
 async function loadSettings(){
   const d = await api('api/settings');
   if (!d) return;
+  const toggle = $('toggle-mult');
+  toggle.textContent = d.enabled ? 'توقف ضریب برای همه' : 'فعال‌سازی دوبارهٔ ضریب';
+  toggle.onclick = () => setMultiplierEnabled(!d.enabled);
+  toggle.disabled = false;
   $('mult').value = d.multiplier;
   $('domains').value = d.domains.join('\\n');
   $('paths').textContent = 'فایل زنده: ' + d.env_file + ' · کاربران: ' + d.user_count + ' نفر';
 }
+async function setMultiplierEnabled(enabled){
+  if (!confirm('اعمال این تغییر Xray را راه‌اندازی مجدد می‌کند و ممکن است اتصال کاربران موقتاً قطع شود. اجازه می‌دهید؟')) return;
+  busy(true);
+  $('toggle-mult').disabled = true;
+  try {
+    const d = await api('api/settings/enabled', {enabled});
+    flash(d.message, 'ok');
+    await loadSettings();
+  } catch (e) {
+    flash(e.message, 'err');
+    $('toggle-mult').disabled = false;
+  } finally {
+    busy(false);
+  }
+}
+
 async function saveSettings(kind){
   const multiplier = parseFloat($('mult').value);
   const domains = $('domains').value;
@@ -945,6 +974,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/export":
             self._export()
             return
+        if path == "/api/settings/enabled":
+            self._set_multiplier_enabled()
+            return
         if path == "/api/settings":
             self._save_settings()
             return
@@ -1072,6 +1104,35 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._fail(cli_err(e), 500)
 
+    def _set_multiplier_enabled(self) -> None:
+        enabled = self._read_json().get("enabled")
+        if not isinstance(enabled, bool):
+            self._fail("وضعیت ضریب نامعتبر است.")
+            return
+        if CONTROL_ONLY and enabled:
+            self._fail("فعال‌سازی تا اتصال خروجی‌ها و ثبت مصرف در دسترس نیست.", 409)
+            return
+        if not _export_lock.acquire(blocking=False):
+            self._fail("اعمال تنظیمات در حال اجراست. دوباره تلاش کنید.", 409)
+            return
+        try:
+            cli = load_cli()
+            current = cli.load_settings()
+            if current.enabled != enabled:
+                save_env(current.multiplier, current.domains, enabled=enabled)
+                try:
+                    if not CONTROL_ONLY:
+                        cli.export_now()
+                except Exception:
+                    save_env(current.multiplier, current.domains, enabled=current.enabled)
+                    raise
+            message = "ضریب دوباره فعال شد." if enabled else "ضریب برای همه متوقف شد."
+            self._ok({"ok": True, "message": message})
+        except Exception as e:  # noqa: BLE001
+            self._fail(cli_err(e), 500)
+        finally:
+            _export_lock.release()
+
     def _save_settings(self) -> None:
         cli = load_cli()
         data = self._read_json()
@@ -1091,7 +1152,9 @@ class Handler(BaseHTTPRequestHandler):
             save_env(mult, domains)
             apply_dom = bool(data.get("apply_domains"))
             msg = f"ذخیره شد. ضریب {mult:g}×، {len(domains)} دامنه."
-            if apply_dom:
+            if CONTROL_ONLY:
+                msg += " اعمال روی خروجی‌ها هنوز متصل نیست."
+            elif apply_dom:
                 last = run_export()
                 msg += " " + last
             else:
