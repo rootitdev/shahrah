@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Instagram multiplier rules every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

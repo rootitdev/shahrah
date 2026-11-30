@@ -1,0 +1,12 @@
+[Unit]
+Description=Reconcile Instagram multiplier rules after Xray config changes
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/instagram-multiplier-reconcile
+User=root
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full

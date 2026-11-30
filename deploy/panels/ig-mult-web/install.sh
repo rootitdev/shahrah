@@ -62,12 +62,14 @@ fi
 install -d -m 755 "$LIB" "$ETC"
 install -m 644 "$DIR/app.py" "$LIB/"
 install -m 644 "$DIR/ig-mult-web.service" /etc/systemd/system/ig-mult-web.service
+install -m 644 "$DIR/ig-mult-reconcile.service" "$DIR/ig-mult-reconcile.timer" /etc/systemd/system/
 install -d -m 755 /usr/local/lib/instagram-multiplier
 if [[ ! -f "$DIR/../bin/instagram-multiplier" ]]; then
   echo "deploy/panels/bin/instagram-multiplier missing" >&2
   exit 1
 fi
 install -m 755 "$DIR/../bin/instagram-multiplier" /usr/local/sbin/instagram-multiplier
+install -m 755 "$DIR/../bin/instagram_multiplier_reconcile.py" /usr/local/sbin/instagram-multiplier-reconcile
 install -m 644 "$DIR/../bin/instagram_multiplier.py" /usr/local/lib/instagram-multiplier/
 if [[ -f "$REPO_ROOT/deploy/sbin/iran_sync_export.py" ]]; then
   install -m 755 "$REPO_ROOT/deploy/sbin/iran_sync_export.py" /usr/local/sbin/iran_sync_export.py
