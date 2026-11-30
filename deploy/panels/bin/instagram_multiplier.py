@@ -49,6 +49,7 @@ class Settings:
     user_ids: list[int] = field(default_factory=list)
     multiplier: float = DEFAULT_MULTIPLIER
     domains: list[str] = field(default_factory=lambda: list(DEFAULT_DOMAINS))
+    enabled: bool = True
 
 
 def tag_for(uid: int) -> str:
@@ -127,8 +128,9 @@ def load_settings(config_dir: str | Path | None = None) -> Settings:
     domains = [x.strip() for x in raw_dom.split(",") if x.strip()] or list(DEFAULT_DOMAINS)
     all_ids = parse_user_ids(users_text)
     paused = paused_ids(config_dir)
-    active_ids = [uid for uid in all_ids if uid not in paused]
-    return Settings(user_ids=active_ids, multiplier=mult, domains=domains)
+    enabled = env_map.get("INSTAGRAM_MULTIPLIER_ENABLED", "1") != "0"
+    active_ids = [uid for uid in all_ids if enabled and uid not in paused]
+    return Settings(user_ids=active_ids, multiplier=mult, domains=domains, enabled=enabled)
 
 
 def _catch_all_rule(rules: list) -> tuple[int, dict | None]:
@@ -226,8 +228,10 @@ def inject_into_core(cfg: dict, settings: Settings | None = None) -> int:
     rules = cfg.setdefault("routing", {}).setdefault("rules", [])
     insert_at, _ca = _catch_all_rule(rules)
     if _ca is None:
-        import sys
-        print("instagram_multiplier: WARNING no catch-all rule found; CAT rules appended last and may never match", file=sys.stderr)
+        # A config without a recognizable catch-all still needs CAT rules to
+        # run before ordinary routing rules. Inserting at the front keeps the
+        # user-specific match effective while preserving every existing rule.
+        insert_at = 0
     added = 0
     for uid in settings.user_ids:
         tag = tag_for(uid)
