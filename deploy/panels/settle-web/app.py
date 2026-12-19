@@ -3062,7 +3062,7 @@ body.ro .pay-box.on { display:block; }
 .pay-box .amt-rial { display:inline !important; font-size:14px; font-weight:600; margin:0; color:#a7f3d0; line-height:1.3; opacity:.9; overflow-wrap:anywhere; }
 .pay-box .hint { margin-top:6px; color:#86efac; font-size:11px; line-height:1.5; }
 #pay-card { margin-bottom:12px; }
-#pay-card button { margin-inline-start:8px; }
+#pay-card-copy { color:inherit; font-weight:700; cursor:pointer; }
 .ok-box { display:none; background:#0f2a22; border:1px solid var(--pay-line); color:#a7f3d0; border-radius:14px; padding:14px 16px; margin-bottom:8px; line-height:1.8; font-size:14px; }
 .ok-box.on { display:block; }
 .ok-box b { color:#ecfdf5; }
@@ -3293,9 +3293,10 @@ body.ro .pay-box.on { display:block; }
     <div class="hint" id="pay-hint">لطفا دقیقا مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود</div>
   </div>
   <div class="card" id="pay-card" hidden>
-    شماره کارت مقصد
+    شماره کارت
     <bdi dir="ltr" id="pay-card-number"></bdi>
-    <button class="ghost" id="pay-card-copy" type="button">کپی شماره کارت</button>
+    <span aria-hidden="true">|</span>
+    <a href="#" id="pay-card-copy" aria-label="کپی شماره کارت">کپی</a>
   </div>
   <div class="ok-box" id="ok-box"></div>
   <div class="kpi" id="kpi"></div>
@@ -3966,7 +3967,8 @@ function renderAdmin(d, hist){
     const card = d.settlement_card_number || '';
     $('pay-card').hidden = !(readOnly && showPay && card);
     $('pay-card-number').textContent = card.replace(/(.{4})(?=.)/g, '$1 ');
-    $('pay-card-copy').onclick = async () => {
+    $('pay-card-copy').onclick = async (event) => {
+      event.preventDefault();
       try {
         await navigator.clipboard.writeText(card);
         flash('شماره کارت کپی شد.', 'ok');
