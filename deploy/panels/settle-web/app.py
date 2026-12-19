@@ -3061,6 +3061,8 @@ body.ro .pay-box.on { display:block; }
 .pay-box .amt { font-size:18px; font-weight:800; margin:0; letter-spacing:-0.02em; color:#ecfdf5; overflow-wrap:anywhere; }
 .pay-box .amt-rial { display:inline !important; font-size:14px; font-weight:600; margin:0; color:#a7f3d0; line-height:1.3; opacity:.9; overflow-wrap:anywhere; }
 .pay-box .hint { margin-top:6px; color:#86efac; font-size:11px; line-height:1.5; }
+#pay-card { margin-bottom:12px; }
+#pay-card button { margin-inline-start:8px; }
 .ok-box { display:none; background:#0f2a22; border:1px solid var(--pay-line); color:#a7f3d0; border-radius:14px; padding:14px 16px; margin-bottom:8px; line-height:1.8; font-size:14px; }
 .ok-box.on { display:block; }
 .ok-box b { color:#ecfdf5; }
@@ -3289,6 +3291,11 @@ body.ro .pay-box.on { display:block; }
       <div class="amt-rial" id="pay-rial">—</div>
     </div>
     <div class="hint" id="pay-hint">لطفا دقیقا مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود</div>
+  </div>
+  <div class="card" id="pay-card" hidden>
+    شماره کارت مقصد
+    <bdi dir="ltr" id="pay-card-number"></bdi>
+    <button class="ghost" id="pay-card-copy" type="button">کپی شماره کارت</button>
   </div>
   <div class="ok-box" id="ok-box"></div>
   <div class="kpi" id="kpi"></div>
@@ -3956,6 +3963,17 @@ function renderAdmin(d, hist){
     const viewingChildAsParent = readOnly && d.is_child && d.admin_id !== meAdminId;
     const showPay = !settledClean && Number(d.pay) > 0 && !viewingChildAsParent;
     payBox.classList.toggle('on', showPay);
+    const card = d.settlement_card_number || '';
+    $('pay-card').hidden = !(readOnly && showPay && card);
+    $('pay-card-number').textContent = card.replace(/(.{4})(?=.)/g, '$1 ');
+    $('pay-card-copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(card);
+        flash('شماره کارت کپی شد.', 'ok');
+      } catch {
+        flash('کپی انجام نشد. شماره کارت را از روی صفحه کپی کنید.', 'err');
+      }
+    };
     if (readOnly && d.is_child && d.admin_id === meAdminId) {
       if ($('pay-hint')) $('pay-hint').textContent = 'این مبلغ را به مدیر ارشد خودتان بپردازید (نه به مالک پنل).';
     } else if ($('pay-hint')) {
@@ -5012,7 +5030,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_op and not can_view_admin(sess, aid):
                     self._fail("دسترسی ندارید.", 403)
                     return
-                self._ok(build_rows(aid) if path == "/api/admin" else history_payload(aid))
+                if path == "/api/admin":
+                    result = build_rows(aid)
+                    if not is_op and aid == int(sess["admin_id"]) and not result.get("is_child"):
+                        card = re.sub(r"[\s-]", "", _cfg.get("SETTLEMENT_CARD_NUMBER", ""))
+                        if re.fullmatch(r"[0-9]{16}", card):
+                            result["settlement_card_number"] = card
+                    self._ok(result)
+                else:
+                    self._ok(history_payload(aid))
                 return
             if path == "/api/settings":
                 if not is_op:
