@@ -5033,9 +5033,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/admin":
                     result = build_rows(aid)
                     if not is_op and aid == int(sess["admin_id"]) and not result.get("is_child"):
-                        card = re.sub(r"[\s-]", "", _cfg.get("SETTLEMENT_CARD_NUMBER", ""))
-                        if re.fullmatch(r"[0-9]{16}", card):
-                            result["settlement_card_number"] = card
+                        card = (sms_settings().get("sms_account") or "").strip()
+                        if re.fullmatch(r"\d{16}", card):
+                            result["settlement_card_number"] = "".join(str(int(digit)) for digit in card)
                     self._ok(result)
                 else:
                     self._ok(history_payload(aid))
