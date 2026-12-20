@@ -5184,6 +5184,8 @@ class Handler(BaseHTTPRequestHandler):
                     ctype = "font/woff"
                 elif safe.endswith(".css"):
                     ctype = "text/css; charset=utf-8"
+                elif safe.endswith(".js"):
+                    ctype = "text/javascript; charset=utf-8"
                 self._send(
                     200,
                     data,

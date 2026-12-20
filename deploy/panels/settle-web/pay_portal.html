@@ -7,7 +7,7 @@
 <style>
 @font-face{
   font-family:'IRANYekanX';
-  src:url('static/IRANYekanX-Medium.woff2') format('woff2');
+  src:url('/pay/static/IRANYekanX-Medium.woff2') format('woff2');
   font-weight:500;font-style:normal;font-display:swap;
 }
 :root{
@@ -219,7 +219,7 @@ color-scheme:dark;
     </div>
   </div>
 </div>
-<script src="static/qrcode.min.js"></script>
+<script src="/pay/static/qrcode.min.js?v=2"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let state = {user:null, order:null, timer:null, poll:null, brand:null, qr:null, subQr:null, catalog:null, mode:'login', subShownFor:null};
@@ -417,7 +417,7 @@ function durPlan(p){
 }
 async function api(path, body){
   const opt = body !== undefined ? {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)} : {};
-  const r = await fetch(path, opt);
+  const r = await fetch('/pay/' + path, opt);
   const data = await r.json().catch(() => ({error:'جواب نامعتبر'}));
   if (!r.ok) throw new Error(data.error || ('خطا '+r.status));
   return data;
