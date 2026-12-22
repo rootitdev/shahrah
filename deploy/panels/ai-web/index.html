@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مدیریت دسترسی | Shahrah AI</title><link rel="icon" href="data:,"><link href="/ai/app.css" rel="stylesheet"><script defer src="/ai/app.js"></script></head>
+<body><main>
+<header><div><span class="brand">✦ &nbsp; Shahrah AI</span><h1>مدیریت دسترسی</h1></div><button id="logout" hidden>خروج</button></header>
+<div id="message" role="status">در حال بررسی نشست…</div>
+<form id="login" hidden>
+<h2>ورود مدیر</h2><p>با نام کاربری و رمز پنل ضریب وارد شوید.</p>
+<label>نام کاربری<input id="user" dir="ltr" required autocomplete="username"></label>
+<label>رمز عبور<input id="password" type="password" dir="ltr" required autocomplete="current-password"></label>
+<button class="primary">ورود به پنل</button></form>
+<section id="panel" hidden>
+<p>این دسترسی برای Gemini و Google AI Studio روی ورودی‌های اصلی آلمان است.</p>
+<div class="stats"><div>کل حساب‌ها<b id="total"></b></div><div>دسترسی فعال<b id="active"></b></div><div>در انتظار<b id="pending"></b></div></div>
+<div class="tools"><input type="search" id="query" placeholder="جست‌وجوی نام کاربری یا شناسه" aria-label="جست‌وجو"><select id="filter" aria-label="وضعیت دسترسی"><option value="all">همه کاربران</option><option value="allowed">دارای مجوز</option><option value="pending">در انتظار</option><option value="eligible">قابل فعال‌سازی</option></select><button id="refresh">تازه‌سازی</button></div>
+<div id="rows"></div><footer><button id="prev">قبلی</button><span id="page"></span><button id="next">بعدی</button></footer>
+<p>در انتظار یعنی مجوز ثبت شده ولی فعال بودن مسیر تأیید نشده است. تغییر دسترسی روی اتصال‌های جدید اثر می‌گذارد.</p></section>
+</main></body></html>

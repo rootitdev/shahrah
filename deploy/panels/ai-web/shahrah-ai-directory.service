@@ -1,0 +1,15 @@
+[Unit]
+Description=Read PasarGuard user directory for Shahrah AI
+[Service]
+Type=oneshot
+Group=shahrah-ai-web
+RuntimeDirectory=shahrah-ai-directory
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I -B /opt/shahrah-ai-web/directory.py
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077

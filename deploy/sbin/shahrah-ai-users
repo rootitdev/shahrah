@@ -1,0 +1,222 @@
+#!/usr/bin/python3 -I
+"""Local PasarGuard node allowlist for the Shahrah AI SOCKS outbound."""
+
+import argparse
+import copy
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+ROOT = Path("/etc/shahrah-ai")
+BIN = Path("/var/lib/pg-node/xray-core/xray.real")
+CONFIGS = Path("/var/lib/pg-node/tmp")
+TAG = "shahrah-ai-owner"
+INBOUNDS = ["ge-in-main", "ge-in-53"]
+ID = re.compile(r"[1-9][0-9]{0,17}")
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def atomic(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def tag(uid):
+    return TAG if uid == "1" else "shahrah-ai-user-" + uid
+
+
+def fingerprints(live):
+    users = {}
+    for name in INBOUNDS:
+        (i,) = [x for x in live["inbounds"] if x.get("tag") == name]
+        for user in i["proxySettings"].get("users", []):
+            uid = user.get("email", "")
+            if ID.fullmatch(uid):
+                identity = uuid.UUID(user["account"]["id"])
+                users.setdefault(uid, []).append((name, identity))
+    return {
+        uid: hashlib.sha256(str(rows[0][1]).encode()).hexdigest()
+        for uid, rows in users.items()
+        if len(rows) == 2 and rows[0][0] != rows[1][0] and rows[0][1] == rows[1][1]
+    }
+
+
+class Node:
+    def __init__(self):
+        (pid,) = subprocess.check_output(
+            ["/usr/bin/pgrep", "-x", "xray.real"], text=True, timeout=3
+        ).split()
+        self.proc = Path("/proc") / pid
+        args = (self.proc / "cmdline").read_bytes().decode().split("\0")
+        config = Path(args[args.index("-c") + 1])
+        require(config.parent == CONFIGS and config.match("xray-cfg-*.json"), "unknown node config")
+        data = json.loads(config.read_bytes())
+        (api,) = [i for i in data["inbounds"] if i.get("tag") == "API_INBOUND"]
+        require(api["listen"] == "127.0.0.1", "expected loopback API")
+        self.endpoint = "--server=127.0.0.1:" + str(int(api["port"]))
+
+    def call(self, command, *args):
+        require((self.proc / "exe").samefile(BIN), "node changed")
+        return subprocess.check_output(  # noqa: S603 - fixed node binary and loopback endpoint
+            [BIN, "api", command, self.endpoint, *args], stderr=subprocess.DEVNULL, timeout=6
+        )
+
+    def read(self, command):
+        return json.loads(self.call(command))
+
+    def live_fingerprints(self):
+        # lsi contains the boot configuration, not dynamic PasarGuard changes.
+        inbounds = []
+        for name in INBOUNDS:
+            reply = json.loads(self.call("inbounduser", "-tag=" + name))
+            inbounds.append({"tag": name, "proxySettings": reply})
+        return fingerprints({"inbounds": inbounds})
+
+    def add(self, command, fragment):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=ROOT) as tmp:
+            json.dump(fragment, tmp)
+            tmp.flush()
+            self.call(command, *(["-append"] if command == "adrules" else []), tmp.name)
+
+
+def template():
+    data = json.loads((ROOT / "fragment.json").read_bytes())
+    (rule,) = data["routing"]["rules"]
+    (out,) = data["outbounds"]
+    (server,) = out["settings"]["servers"]
+    require(
+        out["tag"] == TAG
+        and out["protocol"] == "socks"
+        and server["address"] == "127.0.0.1"
+        and server["port"] == 38445,
+        "unexpected AI outbound",
+    )
+    require(
+        rule["inboundTag"] == INBOUNDS
+        and rule["outboundTag"] == TAG
+        and rule["network"] == "tcp"
+        and rule["port"] == "443"
+        and rule["domain"]
+        and all(h.startswith("full:") for h in rule["domain"]),
+        "invalid domain scope",
+    )
+    return data
+
+
+def ensure_outbound(node, data):
+    def find():
+        return [o for o in node.read("lso")["outbounds"] if o.get("tag") == TAG]
+
+    if not find():
+        node.add("ado", {"outbounds": data["outbounds"]})
+    (out,) = find()
+    server = out["proxySettings"]["server"]
+    account = server["user"]["account"]
+    expected = data["outbounds"][0]["settings"]["servers"][0]
+    require(
+        server["address"] == expected["address"]
+        and server["port"] == expected["port"]
+        and account["username"] == expected["users"][0]["user"]
+        and account["password"] == expected["users"][0]["pass"],
+        "outbound conflict",
+    )
+
+
+def managed(node):
+    rules = node.read("lsrules").get("rules", [])
+    result = set()
+    for r in rules:
+        name = r.get("ruleTag", "")
+        if name == TAG or re.fullmatch(r"shahrah-ai-user-[1-9][0-9]{0,17}", name):
+            require(r["tag"] == TAG and name not in result, "conflicting AI rule tag")
+            result.add(name)
+    return result
+
+
+def reconcile(node, allowed, current):
+    wanted = {tag(uid): uid for uid, key in allowed.items() if current.get(uid) == key}
+    present = managed(node)
+    for name in sorted(present - wanted.keys()):
+        node.call("rmrules", name)
+    if wanted:
+        data = template()
+        ensure_outbound(node, data)
+        for name in sorted(wanted.keys() - present):
+            rule = copy.deepcopy(data["routing"]["rules"][0])
+            rule.update(ruleTag=name, user=[wanted[name]])
+            node.add("adrules", {"routing": {"rules": [rule]}})
+    require(managed(node) == set(wanted), "rule verification failed")
+    return wanted
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["list", "add", "remove", "sync"])
+    parser.add_argument("id", nargs="?")
+    args = parser.parse_args()
+    if args.action in ("add", "remove"):
+        if not ID.fullmatch(args.id or ""):
+            parser.error("provide one positive numeric PasarGuard ID")
+    elif args.id:
+        parser.error("unexpected ID")
+    os.umask(0o077)
+    with (ROOT / "users.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = ROOT / "users.json"
+        allowed = json.loads(path.read_bytes())
+        require(
+            isinstance(allowed, dict)
+            and all(
+                ID.fullmatch(k) and re.fullmatch("[0-9a-f]{64}", v) for k, v in allowed.items()
+            ),
+            "invalid users.json",
+        )
+        if args.action == "remove":
+            allowed.pop(args.id, None)
+            atomic(path, allowed)
+        node = Node()
+        current = node.live_fingerprints()
+        if args.action == "list":
+            active = managed(node)
+            for uid, key in allowed.items():
+                status = "active" if current.get(uid) == key and tag(uid) in active else "pending"
+                print(uid, status)
+            print("Allowed:", len(allowed))
+            return
+        if args.action == "add":
+            require(args.id in current, "ID must be active on both German VLESS inbounds")
+            allowed[args.id] = current[args.id]
+            atomic(path, allowed)
+        active = reconcile(node, allowed, current)
+        if args.action != "sync":
+            print("Allowed:", len(allowed), "Active:", len(active))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as err:
+        sys.exit(str(err))
+    except (
+        KeyError,
+        ValueError,
+        TypeError,
+        IndexError,
+        OSError,
+        subprocess.SubprocessError,
+    ) as err:
+        sys.exit("AI sync failed: " + type(err).__name__ + "; check list after retry")

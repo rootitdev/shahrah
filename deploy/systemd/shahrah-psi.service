@@ -1,0 +1,31 @@
+[Unit]
+Description=Private Psiphon exit for Shahrah AI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+User=shahrah-psid
+Group=shahrah-psi
+RuntimeDirectory=shahrah-psi
+RuntimeDirectoryMode=0750
+StateDirectory=shahrah-psi
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/shahrah-psi
+ExecStartPre=/usr/bin/rm -f /run/shahrah-psi/socks
+ExecStart=/opt/shahrah-ai/psiphon -config /opt/shahrah-ai/psiphon.json
+Restart=always
+RestartSec=8
+UMask=0007
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+MemoryMax=300M
+CPUQuota=70%
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

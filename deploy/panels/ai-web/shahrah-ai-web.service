@@ -1,0 +1,27 @@
+[Unit]
+Description=Shahrah AI access panel
+After=network.target shahrah-ai-directory.service
+Wants=shahrah-ai-directory.service
+
+[Service]
+User=shahrah-ai-web
+Group=shahrah-ai-web
+EnvironmentFile=/etc/shahrah-ai-web/panel.env
+LoadCredential=auth:/etc/shahrah-ai-web/auth.json
+LoadCredential=key:/etc/shahrah-ai-web/key
+LoadCredential=known:/etc/shahrah-ai-web/known_hosts
+ExecStart=/usr/bin/python3 -I -B /opt/shahrah-ai-web/app.py
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+MemoryMax=128M
+RestrictAddressFamilies=AF_INET AF_UNIX AF_INET6
+
+[Install]
+WantedBy=multi-user.target

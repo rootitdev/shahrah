@@ -1,0 +1,14 @@
+[Unit]
+Description=Reconcile Shahrah AI access on the local PasarGuard node
+After=docker.service shahrah-ai.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/shahrah-ai-users sync
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/shahrah-ai
+PrivateTmp=yes
+UMask=0077
+TimeoutStartSec=90

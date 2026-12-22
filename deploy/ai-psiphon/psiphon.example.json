@@ -1,0 +1,14 @@
+{
+  "PropagationChannelId": "REPLACE_PropagationChannelId",
+  "SponsorId": "REPLACE_SponsorId",
+  "RemoteServerListUrl": "REPLACE_RemoteServerListUrl",
+  "RemoteServerListSignaturePublicKey": "REPLACE_RemoteServerListSignaturePublicKey",
+  "ClientPlatform": "Linux",
+  "EgressRegion": "DE",
+  "UseUnixDomainSockets": true,
+  "LocalSocksProxyUnixPath": "/run/shahrah-psi/socks",
+  "DisableLocalHTTPProxy": true,
+  "EmitDiagnosticNotices": false,
+  "EmitDiagnosticNetworkParameters": false,
+  "DataRootDirectory": "/var/lib/shahrah-psi"
+}

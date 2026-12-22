@@ -1,0 +1,7 @@
+# Insert before the catch-all handler inside the panel site.
+handle /ai {
+    redir /ai/ permanent
+}
+handle /ai/* {
+    reverse_proxy 127.0.0.1:8798
+}

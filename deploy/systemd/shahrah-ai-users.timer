@@ -1,0 +1,10 @@
+[Unit]
+Description=Recheck the Shahrah AI allowlist after node changes
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

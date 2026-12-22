@@ -8,6 +8,18 @@ build/
 dist/
 
 # Never commit infrastructure facts or secrets.
+/shahrah-info/
+security.txt
+*.pyz
+/deploy/panels/ai-web/auth.json
+/deploy/panels/ai-web/key
+/deploy/panels/ai-web/known_hosts
+/deploy/panels/ai-web/users.json
+/ai.json
+/fragment.json
+/psiphon.json
+/deploy/ai-psiphon/psiphon.json
+/deploy/ai-psiphon/psiphon-private
 .env
 *.env
 secrets/

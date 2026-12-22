@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh AI account list
+
+[Timer]
+OnBootSec=10
+OnUnitInactiveSec=20s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

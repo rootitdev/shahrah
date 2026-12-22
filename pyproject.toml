@@ -16,12 +16,13 @@ dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
 shahrah = "shahrah.cli:main"
+shahrah-ai = "shahrah.ai:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-shahrah = ["data/qrcode.min.js"]
+shahrah = ["data/qrcode.min.js", "data/neoexit-MIT.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

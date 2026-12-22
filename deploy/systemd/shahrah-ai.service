@@ -1,0 +1,27 @@
+[Unit]
+Description=Shahrah AI local egress selector
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=ai.json:/etc/shahrah-ai/ai.json
+ExecStart=/usr/bin/python3 -I /opt/shahrah-ai/shahrah-ai.pyz serve ${CREDENTIALS_DIRECTORY}/ai.json
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target
