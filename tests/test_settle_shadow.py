@@ -159,3 +159,93 @@ def test_adjustment_preserves_original_and_cannot_repeat(shop):
         corrections.correct(db,**args)
     db.rollback()
     db.close()
+
+
+def test_new_generation_keeps_unpaid_old_account_separate(shop):
+    db = shop.db()
+    user = dict(id=17,username="first",created_at="2026-01-01",data_limit=10*shop.GIB)
+    shop.scan_snapshot(db,1,[user])
+    db.execute("INSERT INTO ledger VALUES(1,17,?)",(6*shop.GIB,))
+    shop.scan_snapshot(db,1,[])
+    shop.scan_snapshot(db,1,[dict(user,username="second",created_at="2026-01-02",data_limit=3*shop.GIB)])
+    tracks = shop.ledger.track_map(db,1)
+    assert tracks[-1]["username"]=="first" and tracks[-1]["deleted"]
+    assert tracks[17]["last_limit"]==3*shop.GIB
+    assert shop.billed_map(1)=={-1:6*shop.GIB}
+    assert [r[0] for r in db.execute("SELECT kind FROM account_events ORDER BY id")] == [
+        "initial","removed","reused"]
+    assert shop.debt_for(1)==750
+    db.close()
+
+
+def test_jalali_grace_credit_and_recovery(shop):
+    from datetime import datetime
+    def ts(month,day):
+        return datetime(2026,month,day,12,tzinfo=shop.ledger.TEHRAN).timestamp()
+    c=shop.controls
+    db=shop.db()
+    admins={6:dict(username="senior"),7:dict(username="child")}
+    db.execute("INSERT INTO agency VALUES(7,6)")
+    db.execute("INSERT INTO seller(admin_id,price,debt_toman) VALUES(7,4000,40000)")
+    assert c.clock(ts(12,21))[1]==30 and c.clock(ts(12,22))[1]==1
+    initial=c.evaluate(db,admins,2500,ts(12,21),True)
+    assert initial[6]["amount"]==25000 and not initial[6]["reason"]
+    db.execute("INSERT INTO sale_policy VALUES(6,1,3,0,0,0,NULL)")
+    assert not c.evaluate(db,admins,2500,ts(12,24))[6]["reason"]
+    locked=c.evaluate(db,admins,2500,ts(12,25))
+    assert locked[6]["reason"] and locked[7]["reason"]
+    db.execute("UPDATE seller SET debt_toman=0 WHERE admin_id=7")
+    assert not c.evaluate(db,admins,2500,ts(12,25))[6]["reason"]
+    db.execute("UPDATE sale_policy SET monthly=0,credit=1,ceiling=25000")
+    db.execute("UPDATE seller SET debt_toman=40000 WHERE admin_id=7")
+    assert c.evaluate(db,admins,2500,ts(12,25))[6]["reason"]
+    db.close()
+
+
+def test_guard_changes_only_sales_permissions_and_restores(shop):
+    import copy
+    c=shop.controls
+    db=shop.db()
+    admins={6:dict(id=6,created_at='a',role_id=10)}
+    original=dict(users=dict(read=True,create=True,update=True,delete=True))
+    current=copy.deepcopy(original)
+    writes=[]
+    def request(method,path,body=None):
+        nonlocal current
+        assert path=="/api/admin-role/10"
+        if method=="PUT":
+            assert set(body)=={"permissions"}
+            current=body["permissions"]
+            writes.append(method)
+        return dict(permissions=copy.deepcopy(current))
+    c.change_role(db,admins,6,False,request)
+    assert not writes
+    c.change_role(db,admins,6,True,request)
+    assert current["users"]["read"] and not current["users"]["create"]
+    c.change_role(db,admins,6,True,request)
+    c.change_role(db,admins,6,False,request)
+    assert current==original and len(writes)==2
+    admins[7]=dict(role_id=10)
+    with pytest.raises(ValueError):
+        c.change_role(db,admins,6,True,request)
+    assert len(writes)==2
+    db.close()
+
+
+def test_credit_opt_in_reservations_and_switch_off(shop,monkeypatch):
+    db=shop.db()
+    c=shop.controls
+    admins={6:dict(id=6,username="demo",created_at="a",role_id=10)}
+    monkeypatch.setattr(c,"owners",lambda p:admins)
+    monkeypatch.setattr(c.pay_orders,"_panel_request",lambda *a:pytest.fail("Unexpected role call"))
+    db.execute("UPDATE pay_order SET admin_id=6")
+    p=dict(aid=6,monthly=False,credit=True,ceiling=20000,grace=3,updated=0)
+    c.guard(db,6,{"gib":1000},2500,shop.PG_PATH)
+    row=c.refresh(db,shop.PG_PATH,2500,p)[0]
+    with pytest.raises(ValueError):
+        c.guard(db,6,{"gib":2},2500,shop.PG_PATH)
+    c.guard(db,6,{"gib":1},2500,shop.PG_PATH)
+    p.update(updated=row["updated"],credit=False)
+    c.refresh(db,shop.PG_PATH,2500,p)
+    c.guard(db,6,{"gib":1000},2500,shop.PG_PATH)
+    db.close()

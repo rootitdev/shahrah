@@ -7,6 +7,7 @@ import functools
 import logging
 from contextlib import closing
 import shadow_sales
+import settle_controls as controls
 import hmac
 import json
 import os
@@ -202,6 +203,7 @@ def _ensure_schema(conn):
         )"""
     )
     ledger.ensure_tables(conn)
+    controls.schema(conn)
     conn.execute(
         """CREATE TABLE IF NOT EXISTS agency (
             admin_id INTEGER PRIMARY KEY,
@@ -1524,48 +1526,51 @@ def format_tg_handle(raw: str) -> str:
     return "@" + s
 
 
+def scan_snapshot(conn, admin_id, users):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if PG_PATH.is_file():
+            controls.observe(conn,admin_id,users)
+        ledger.scan_admin(conn,admin_id,users,as_int=as_int)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def build_rows(admin_id: int, *, with_network: bool = True, lite: bool = False) -> dict:
     """Build admin billing snapshot.
 
     lite=True: drop per-user rows (home list / network rollup) — much smaller/faster JSON.
     """
+    fields = "id,username,status,used_traffic,data_limit,created_at,expire"
+    if PG_PATH.is_file():
+        fields += ",edit_at"
     users = panel_query(
-        "SELECT id, username, status, used_traffic, data_limit, created_at, expire "
-        "FROM users WHERE admin_id=? ORDER BY username COLLATE NOCASE",
+        f"SELECT {fields} FROM users WHERE admin_id=? ORDER BY username COLLATE NOCASE",
         [admin_id],
     )
     admins = panel_query("SELECT username FROM admins WHERE id=?", [admin_id])
     admin_name = (admins[0].get("username") if admins else "") or f"#{admin_id}"
-    billed = billed_map(admin_id)
     price = price_for(admin_id)
     conn = db()
     try:
-        if lite:
-            # Home list must stay fast; background scan_all_admins keeps tracks fresh.
-            tracks = ledger.track_map(conn, admin_id)
-            waives = ledger.pending_waive_map(conn, admin_id)
-            renewed = {r[0] for r in conn.execute(
-                "SELECT DISTINCT user_id FROM pay_order WHERE admin_id=? AND status='paid' AND is_signup=0",
-                (admin_id,))}
-        else:
-            ledger.scan_admin(conn, admin_id, users, as_int=as_int)
-            tracks = ledger.track_map(conn, admin_id)
-            waives = ledger.pending_waive_map(conn, admin_id)
-            # Users renewed via /pay/ (usage reset): unbilled row is a recharge, not new.
-            try:
-                renewed = {
-                    int(r[0])
-                    for r in conn.execute(
-                        "SELECT DISTINCT user_id FROM pay_order WHERE admin_id=? AND status='paid' "
-                        "AND user_id IS NOT NULL AND is_signup=0",
-                        (admin_id,),
-                    )
-                }
-            except sqlite3.Error:
-                renewed = set()
+        births = dict(conn.execute("SELECT uid,born FROM account_state WHERE aid=?", (admin_id,))) if lite else {}
+        if not lite or (PG_PATH.is_file() and any(
+                u.get("created_at") and births.get(u["id"]) != str(u["created_at"]) for u in users)):
+            scan_snapshot(conn, admin_id, users)
+        tracks = ledger.track_map(conn, admin_id)
+        waives = ledger.pending_waive_map(conn, admin_id)
+        renewed = {r[0] for r in conn.execute(
+            "SELECT DISTINCT p.user_id FROM pay_order p LEFT JOIN account_state a "
+            "ON p.admin_id=a.aid AND p.user_id=a.uid WHERE p.admin_id=? "
+            "AND p.status='paid' AND p.is_signup=0 AND "
+            "(a.born IS NULL OR julianday(a.born)<=julianday(p.paid_ts+1,'unixepoch'))",
+            (admin_id,))}
     finally:
         conn.close()
 
+    billed = billed_map(admin_id)
     rows = []
     tot_delta = tot_limit = 0
     n_new = n_recharge = n_deleted = 0
@@ -1737,12 +1742,13 @@ def scan_all_admins() -> None:
             continue
         try:
             users = panel_query(
-                "SELECT id, username, status, used_traffic, data_limit FROM users WHERE admin_id=?",
+                ("SELECT id, username, status, used_traffic, data_limit,created_at,expire,edit_at FROM users WHERE admin_id=?"
+                 if PG_PATH.is_file() else "SELECT id, username, status, used_traffic, data_limit FROM users WHERE admin_id=?"),
                 [aid],
             )
             conn = db()
             try:
-                ledger.scan_admin(conn, aid, users, as_int=as_int)
+                scan_snapshot(conn, aid, users)
                 ledger.expire_waives(conn)
             finally:
                 conn.close()
@@ -1939,6 +1945,7 @@ def create_pay_order_for_user(username: str, plan_id: int) -> dict:
         if not full:
             raise ValueError("پلن پیدا نشد.")
         shop = pay.get_seller_shop(conn, info["admin_id"])
+        controls.guard(conn,info["admin_id"],full,DEFAULT_PRICE,PG_PATH)
         order = pay.create_order(
             conn,
             admin_id=info["admin_id"],
@@ -2022,6 +2029,7 @@ def create_pay_signup_order(
         card = pay.get_seller_card(conn, aid)
         if not (card.get("card_number") or "").strip():
             raise ValueError("فروشنده هنوز شماره کارت ثبت نکرده است.")
+        controls.guard(conn,aid,full,DEFAULT_PRICE,PG_PATH)
         username = pay.suggest_username(conn, disp, mob)
         password = secrets.token_urlsafe(8)
         order = pay.create_order(
@@ -3283,6 +3291,7 @@ body.ro .pay-box.on { display:block; }
     <div class="rank-mini" id="side-brand-rank"></div>
   </div>
   <a class="mi" id="nav-home" href=".">ادمین‌ها</a>
+  <a class="mi op-only" href="limits">تسویه و اعتبار مدیران</a>
   <a class="mi op-only" href="audit">دفتر موازی و مغایرت‌ها</a>
   <a class="mi" id="nav-monthly" href="monthly">فروش ماهانه</a>
   <a class="mi" id="nav-shop" href="shop">فروش به مشتری</a>
@@ -3366,9 +3375,11 @@ body.ro .pay-box.on { display:block; }
   <div class="ok-box" id="ok-box"></div>
   <div class="kpi" id="kpi"></div>
   <section class="card net-card" id="network-box" hidden>
-    <h2>شبکه نمایندگی</h2>
+    <details id="network-toggle">
+    <summary style="cursor:pointer;font-weight:bold;padding:10px 0">شبکه نمایندگی <span class="mut" id="network-summary"></span></summary>
     <div class="kpi" id="network-kpi" style="margin-top:10px"></div>
     <div id="network-members" style="margin-top:12px"></div>
+    </details>
   </section>
   <section class="card">
     <div id="banner"></div>
@@ -4090,6 +4101,13 @@ function renderAdmin(d, hist){
   if (nbox) {
     if (isParentView) {
       nbox.hidden = false;
+      const toggle=$('network-toggle'), key='settle-network-'+d.admin_id;
+      $('network-summary').textContent=' · '+(d.child_ids||[]).length+' مدیر · قابل واریز '+net.total_h+' تومان';
+      if(toggle.dataset.key!==key){
+        toggle.dataset.key=key;
+        try{toggle.open=localStorage.getItem(key)==='open';}catch{}
+        toggle.ontoggle=()=>{try{localStorage.setItem(key,toggle.open?'open':'closed');}catch{}};
+      }
       const wp = net.wholesale_price ? (Number(net.wholesale_price).toLocaleString('fa-IR') + '/گیگ') : '';
       $('network-kpi').innerHTML = [
         ['فروش شبکه این دوره (عمده)', net.toman_h, ''],
@@ -4131,6 +4149,12 @@ function renderAdmin(d, hist){
   }
   if (!settledClean && d.pay > 0 && !readOnly) {
     banners.push('<p class="hint">برای ثبت خودکار دقیقاً <b>' + esc(d.pay_rial_h || d.pay_h) + '</b> (یا ' + esc(d.pay_h) + ') کارت‌به‌کارت کنید.</p>');
+  }
+  const policy=d.sale_control;
+  if(policy){
+    if(policy.monthly) banners.push('<p>مانده ماه گذشته '+esc(Number(policy.due).toLocaleString('fa-IR'))+' تومان · مهلت '+esc(String(policy.grace))+' روز از آغاز ماه</p>');
+    if(policy.credit) banners.push('<p>'+(policy.amount>=policy.ceiling*0.8?'هشدار اعتبار · ':'')+'سقف اعتبار '+esc(Number(policy.ceiling).toLocaleString('fa-IR'))+' تومان</p>');
+    if(policy.reason) banners.push('<p>محدودیت فروش جدید · '+esc(policy.reason)+'</p>');
   }
   $('banner').innerHTML = banners.join('');
   const only = $('only-delta') && $('only-delta').checked;
@@ -5017,6 +5041,15 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         is_op = sess["role"] == "op"
         try:
+            if path in ("/limits", "/api/limits"):
+                if not is_op:
+                    self._fail("دسترسی ندارید.",403)
+                elif path == "/limits":
+                    self._send(200,Path(__file__).with_name("limits.html").read_bytes(),"text/html; charset=utf-8")
+                else:
+                    with closing(db()) as conn:
+                        self._ok(controls.dashboard(conn,PG_PATH,DEFAULT_PRICE,q))
+                return
             if path in ("/audit", "/api/audit"):
                 if not is_op:
                     self._fail("دسترسی ندارید.", 403)
@@ -5110,6 +5143,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if path == "/api/admin":
                     result = build_rows(aid)
+                    if PG_PATH.is_file():
+                        with closing(db()) as conn:
+                            pol = controls.evaluate(conn,controls.owners(PG_PATH),DEFAULT_PRICE,time.time()).get(aid)
+                        if pol and (pol["monthly"] or pol["credit"] or pol["reason"]):
+                            result["sale_control"] = {k:pol[k] for k in (
+                                "monthly","credit","grace","ceiling","due","amount","reason","month")}
                     if not is_op and aid == int(sess["admin_id"]) and not result.get("is_child"):
                         card = (sms_settings().get("sms_account") or "").strip()
                         if re.fullmatch(r"\d{16}", card):
@@ -5340,6 +5379,13 @@ class Handler(BaseHTTPRequestHandler):
         is_op = sess["role"] == "op"
         data = self._read_json()
         try:
+            if path == "/api/limits":
+                if not is_op or self.headers.get("X-Sale-Policy") != "1":
+                    self._fail("دسترسی ندارید.",403)
+                else:
+                    with closing(db()) as conn:
+                        self._ok({"admins":controls.refresh(conn,PG_PATH,DEFAULT_PRICE,data)})
+                return
             if path == "/api/audit/classify":
                 if not is_op or self.headers.get("X-Shadow-Review") != "1":
                     self._fail("دسترسی ندارید.", 403)
@@ -5786,6 +5832,7 @@ def main() -> None:
     start_scanner()
     if PG_PATH.is_file():
         shadow_sales.start(_cfg["DB_PATH"], PG_PATH, DEFAULT_PRICE)
+        controls.start(db,PG_PATH,DEFAULT_PRICE)
     threading.Thread(target=_warmup_admin_list, name="settle-warmup", daemon=True).start()
     listen = _cfg.get("LISTEN") or "127.0.0.1:8789"
     host, _, port_s = listen.rpartition(":")

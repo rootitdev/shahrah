@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تسویه و اعتبار مدیران | شاهراه</title>
+<style>
+@font-face{font-family:yekan;src:url(static/IRANYekanX-Medium.woff2)}
+*{box-sizing:border-box}body{font:15px/1.9 yekan,Tahoma,sans-serif;background:#091320;color:#e5edf7;max-width:1120px;padding:24px;margin:auto}
+a,strong{color:#5ce2cd}section,article{background:#101f33;border:1px solid #293d57;border-radius:16px;padding:18px;margin:16px 0}
+article{background:#0b192a;margin:0}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(204px,1fr));gap:12px;margin:18px 0}
+h1,h2{margin:8px 0}h1{font-size:24px}h2{font-size:18px}p,small{color:#a8bed6}b{display:block;font-size:19px}
+label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}select,input,button{font:inherit;border:1px solid #37526e;background:#142841;color:inherit;padding:8px 12px;border-radius:10px;max-width:100%}
+button,summary{cursor:pointer}button:disabled{opacity:.5}#save{background:#107b72}input[type=checkbox]{accent-color:#42dfc0;width:21px;height:21px}
+input[type=number]{width:170px}#msg,#alert{color:#ffd298}summary{padding:10px;color:#90bfe9}
+.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%}td,th{padding:10px;border-bottom:1px solid #263d57;text-align:right}th{color:#94b6d7}
+@media(max-width:600px){body{padding:12px}section,article{padding:12px}.grid{grid-template-columns:1fr 1fr}b{font-size:16px}label{width:100%}select{width:100%}}
+</style>
+<header><div><a href="./">بازگشت به تسویه</a><h1>تسویه و اعتبار مدیران</h1></div><a href="audit">دفتر موازی</a></header>
+<p id="msg" role="status"></p>
+<section><div class="row"><label>مدیر <select id="aid"></select></label><strong id="month"></strong></div>
+<div class="grid"><article>کل مانده با دورهٔ جاری<b id="balance"></b></article><article>مانده از ماه گذشته<b id="due"></b></article><article>محدودیت فروش<b id="state"></b></article></div>
+<div id="alert"></div><p id="network"></p>
+<form id="settings">
+<div class="row"><label><input id="monthly" type="checkbox">الزام تسویه در ابتدای ماه شمسی</label><label>روز مهلت پس از پایان ماه<input type="number" min="0" max="28" required id="grace"></label></div>
+<p>ماندهٔ آخرین مشاهده در ماه قبل مبنای بررسی است. با مهلت ۳ روز، از روز چهارم در صورت باقی‌ماندن بدهی فروش محدود می‌شود.</p>
+<div class="row"><label><input id="credit" type="checkbox">فعال کردن سقف اعتبار</label><label>سقف به تومان<input type="number" min="0" max="1000000000000" required id="ceiling"></label></div>
+<p>در زمان محدودیت، سفارش تازه در فروشگاه و مجوز ساخت و ویرایش حساب در پاسارگارد محدود می‌شوند. سفارش‌های قبلی قابل پرداخت هستند. روی نقش اختصاصی، اعمال مجوز پس از بررسی دوره‌ای انجام می‌شود.</p>
+<button id="save">ذخیره برای این مدیر</button></form>
+<details><summary>ماندهٔ پایان ماه‌های قبلی</summary><div id="archive"></div></details>
+</section>
+<section><h2>تاریخچهٔ حساب‌ها</h2><p>از زمان راه‌اندازی، تفاوت بین دو مشاهده ثبت می‌شود. مقدار سقف به گیگابایت است. تغییرات کوتاه بین دو مشاهده ممکن است دیده نشوند.</p>
+<div class="row"><input type="search" inputmode="numeric" id="uid" placeholder="شناسه کاربر"><label><input type="checkbox" id="initial">نمایش وضعیت آغازین</label><button id="refresh">جستجو و به‌روزرسانی</button></div>
+<div class="scroll"><table><thead><tr><th>زمان تهران</th><th>شناسه</th><th>رخداد</th><th>قبل</th><th>بعد</th></tr></thead><tbody id="events"></tbody></table></div>
+<div class="row"><button id="prev">قبلی</button><span id="page"></span><button id="next">بعدی</button></div>
+</section>
+<script>
+const $=id=>document.getElementById(id), num=v=>Number(v).toLocaleString('fa-IR'), money=v=>num(v)+' تومان';
+const kinds={reset:'ریست مصرف',initial:'آغاز ثبت',modified:'ویرایش',created:'ایجاد',returned:'بازگشت',removed:'خروج از فهرست',reused:'استفاده مجدد از شناسه'};
+let selected,seq=0,page=1;
+function show(x){
+ selected=x;
+ $('balance').textContent=money(x.amount);$('due').textContent=money(x.due);
+ $('state').textContent=x.reason||'بدون محدودیت';$('month').textContent='دوره '+x.month;
+ $('alert').textContent=x.warning||'';
+ $('network').textContent=x.parent?'تابع مدیر ارشد شماره '+x.parent+' · محدودیت شبکه نیز اعمال می‌شود.':'برای مدیر ارشد، ماندهٔ کل شبکه و محدودیت همهٔ زیرمجموعه‌ها ملاک است.';
+ $('monthly').checked=!!x.monthly;$('credit').checked=!!x.credit;
+ $('grace').value=x.grace;$('ceiling').value=x.ceiling;
+ $('settings').hidden=x.aid===1;
+ $('archive').textContent=x.previous.map(([m,v])=>m+' · '+money(v)).join('  /  ')||'هنوز ماهی بسته نشده است.';
+}
+function describe(raw){
+ if(!raw)return '—';
+ const x=JSON.parse(raw);
+ if('usage' in x)return x.username+' · '+num(x.usage/1073741824)+' GB';
+ return [x.username,x.status,x.data_limit?num(x.data_limit/1073741824)+' GB':'نامحدود',x.expire?new Date(x.expire*1000).toLocaleDateString('fa-IR',{timeZone:'Asia/Tehran'}):'بدون انقضا'].join(' · ');
+}
+async function request(url,body){
+ const res=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json','X-Sale-Policy':'1'},body:JSON.stringify(body)}:{cache:'no-store'});
+ if(res.status===401){location.href='./';throw Error('ورود مجدد لازم است')}
+ const data=await res.json();if(!res.ok)throw Error(data.error||'خطا در دریافت اطلاعات');return data;
+}
+async function load(reset=false){
+ const id=++seq;
+ try{
+  const uid=$('uid').value.trim().replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
+  if(uid&&!/^[0-9]+$/.test(uid))throw Error('شناسه عددی وارد کنید.');
+  const d=await request('api/limits?'+new URLSearchParams({aid:$('aid').value,uid,page,initial:+$('initial').checked}));
+  if(id!==seq)return;
+  if(!$('aid').options.length){
+   $('aid').replaceChildren(...d.admins.map(a=>new Option(a.name+' · '+a.aid,a.aid)));
+   return load(true);
+  }
+  if(reset)show(d.admins.find(a=>a.aid===Number($('aid').value)));
+  $('events').replaceChildren();
+  for(const e of d.events){
+   const tr=$('events').insertRow();
+   for(const v of [new Date(e.ts*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}),e.uid,kinds[e.kind]||e.kind,describe(e.before_json),describe(e.after_json)])tr.insertCell().textContent=v;
+  }
+  $('prev').disabled=page===1;$('next').disabled=!d.more;$('page').textContent=d.events.length?'صفحه '+num(page):'رخدادی ثبت نشده';
+ }catch(e){$('msg').textContent=e.message}
+}
+$('settings').onsubmit=async e=>{
+ e.preventDefault();
+ if(!selected||selected.aid!==Number($('aid').value))return;
+ const body={aid:selected.aid,monthly:$('monthly').checked,credit:$('credit').checked,grace:Number($('grace').value),ceiling:Number($('ceiling').value),updated:selected.updated};
+ if(body.credit&&body.ceiling<=0){$('msg').textContent='سقف اعتبار مثبت وارد کنید.';return}
+ if(!confirm('ذخیره برای '+selected.name+'؟ این تغییر ممکن است بلافاصله روی امکان فروش اثر بگذارد.'))return;
+ $('save').disabled=true;$('aid').disabled=true;
+ try{
+  const data=await request('api/limits',body);
+  show(data.admins.find(a=>a.aid===body.aid));
+  $('msg').textContent=data.admins.some(a=>a.warning)?'تنظیمات ذخیره شد. همگام‌سازی بعضی نقش‌ها نیاز به بررسی دارد.':'تنظیمات ذخیره شد.';
+ }catch(e){$('msg').textContent=e.message}finally{$('save').disabled=false;$('aid').disabled=false}
+};
+$('aid').onchange=()=>{page=1;$('msg').textContent='';load(true)};
+$('refresh').onclick=()=>{page=1;load(true)};
+$('prev').onclick=()=>{page--;load()};$('next').onclick=()=>{page++;load()};load(true);
+</script></html>

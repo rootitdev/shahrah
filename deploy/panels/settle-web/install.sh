@@ -68,7 +68,7 @@ if [[ ! -f /root/.vpn-secrets/.env ]] || ! grep -q '^PANEL_API_KEY=' /root/.vpn-
 fi
 
 install -d -m 755 "$LIB" "$ETC" "$VAR"
-install -m 644 "$DIR/app.py" "$DIR/settle_ledger.py" "$DIR/pay_orders.py" "$DIR/shadow_sales.py" "$DIR/audit.html" "$LIB/"
+install -m 644 "$DIR/app.py" "$DIR/settle_ledger.py" "$DIR/pay_orders.py" "$DIR/shadow_sales.py" "$DIR/audit.html" "$DIR/settle_controls.py" "$DIR/limits.html" "$LIB/"
 install -m 644 "$DIR/pay_portal.html" "$LIB/"
 install -d -m 755 "$LIB/static"
 if [[ -d "$DIR/static" ]]; then
