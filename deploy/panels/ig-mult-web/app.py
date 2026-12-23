@@ -239,7 +239,7 @@ def list_payload() -> dict:
     settings = cli.load_settings()
     ids = cli.current_ids()
     paused = set(cli.read_paused()) if hasattr(cli, "read_paused") else set()
-    info = cli.names_by_id(ids) if ids else {}
+    info = report_accounts(cli, ids)
     agg = today_stats_map(ids)
     users = [
         pack_user(uid, info.get(uid), agg.get(uid), settings.multiplier, uid in paused)
@@ -281,6 +281,21 @@ def posted_category_totals(dates: set[str]) -> dict[int, tuple[int, int]] | None
         return None
 
 
+def report_accounts(cli, ids):
+    if not ids:
+        return {}
+    if ACCOUNTING_DB:
+        try:
+            uri = Path(ACCOUNTING_DB).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+                params = ",".join("?" for _ in ids)
+                rows = db.execute(f"SELECT id, username, status FROM users WHERE id IN ({params})", ids)
+                return {uid: dict(id=uid, username=name, status=status) for uid, name, status in rows}
+        except sqlite3.Error:
+            pass
+    return cli.names_by_id(ids)
+
+
 def stats_payload(days: int) -> dict:
     cli = load_cli()
     settings = cli.load_settings()
@@ -310,7 +325,7 @@ def stats_payload(days: int) -> dict:
         ids = list(ids) + sorted(set(posted) - current)
     if ids and log_ok:
         agg = cli.aggregate_ig_stats(cli.STATS_LOG, ids, dates=dates)
-    info = cli.names_by_id(ids) if ids else {}
+    info = report_accounts(cli, ids)
     rows = [
         pack_user(uid, info.get(uid), agg.get(uid), settings.multiplier, uid in paused)
         for uid in ids
@@ -332,6 +347,7 @@ def stats_payload(days: int) -> dict:
         "multiplier": settings.multiplier,
         "log_ok": log_ok,
         "category_only": bool(ACCOUNTING_DB),
+        "start": min(dates), "end": max(dates),
         "enabled": settings.enabled,
         "log_path": str(cli.STATS_LOG),
         "users": rows,
@@ -647,7 +663,8 @@ th { color:var(--mut); font-weight:700; }
     <p class="hint" id="today-hint"></p>
     <div class="row"><input id="find-user" placeholder="جستجوی نام یا شناسه">
 <input id="rate" type="number" min="1" max="10" step="0.1" placeholder="ضریب اختصاصی">
-<button class="btn" id="assign">ثبت برای انتخاب‌ها</button><button class="ghost" id="inherit">بازگشت به ضریب عمومی</button></div>
+<button class="btn" id="assign">ثبت برای انتخاب‌ها</button><button class="ghost" id="inherit">بازگشت به ضریب عمومی</button>
+<button class="ghost" id="hold">توقف گروهی</button><button class="ghost" id="resume">ازسرگیری گروهی</button></div>
 <div id="users"></div>
   </section>
 </div>
@@ -660,7 +677,7 @@ th { color:var(--mut); font-weight:700; }
     <div class="sub" id="stats-sub">مصرف واقعی · مصرف ضریب · مجموع مصرف</div>
   </div>
   <div class="actions">
-    <select id="days" style="max-width:160px">
+    <button class="btn" id="csv" disabled>دانلود CSV</button><select id="days" style="max-width:160px">
       <option value="1">امروز</option>
       <option value="7">۷ روز</option>
       <option value="30">۳۰ روز</option>
@@ -691,7 +708,8 @@ th { color:var(--mut); font-weight:700; }
     <p class="hint">تغییر ضریب از دور بعدی ingest روی used_traffic اثر می‌گذارد؛ export لازم نیست.</p>
     <label>دامنه‌های Xray (با کاما؛ پیشوند geosite/full/domain)</label>
     <textarea id="domains" spellcheck="false"></textarea>
-    <p class="hint">همین لیست هم اینستا است، هم یوتیوب/تلگرام/واتس‌اپ (geosite)، هم سایت‌هایی مثل pornhub/xnxx/xvideos، اگر در فایل زنده باشند. مسیر اینترنت همان بک‌هال فعلی است.</p>
+    <p class="hint">سرویس‌های منتخب با ضریب هر حساب محاسبه می‌شوند و گزارش آن‌ها مشترک است. تغییرات پس از ذخیره و اعمال دامنه‌ها ارسال می‌شوند.</p>
+    <div class="row" id="services"></div>
     <div class="row" style="margin-top:12px">
       <button class="danger" id="toggle-mult" type="button" disabled>توقف ضریب برای همه</button>
       <button class="btn" id="save-mult" type="button">ذخیره ضریب</button>
@@ -757,6 +775,18 @@ function filterMembers(){
   });
 }
 $('find-user').oninput=filterMembers;
+async function changeGroup(paused){
+  const ids = Array.from(document.querySelectorAll('#users input:checked'), el=> Number(el.value));
+  if(!ids.length)return flash('حساب انتخاب کنید','err');
+  if(!confirm((paused?'توقف':'ازسرگیری')+' ضریب '+ids.length+' حساب و تغییر قوانین خروجی؟'))return;
+  try {
+    const d=await api('api/users/group',{ids,paused});
+    flash(d.message,'ok');
+    await loadUsers();
+  } catch(e){flash(e.message,'err')}
+}
+$('hold').onclick=()=>changeGroup(true);
+$('resume').onclick=()=>changeGroup(false);
 async function assignRate(rate){
   const ids = Array.from(document.querySelectorAll('#users input:checked'), el=> Number(el.value));
   if(!ids.length || (rate!==null && !(rate>=1 && rate<=10))) return flash('حساب و ضریب معتبر انتخاب کنید','err');
@@ -772,7 +802,7 @@ $('inherit').onclick=()=>assignRate(null);
 async function loadUsers(){
   const d = await api('api/users');
   if (!d) return;
-  $('users-sub').textContent = d.count + ' کاربر · ضریب ' + d.multiplier + '× · متوقف ' + (d.paused_count||0) + ' · حجم ستون‌ها برای ' + d.today;
+  $('users-sub').textContent = d.count + ' کاربر · ضریب ' + d.multiplier + '× · متوقف ' + (d.paused_count||0) + ' · حجم ستون‌ها برای ' + (d.today?jalali(d.today):'');
   $('today-hint').textContent=(d.enabled===false?'توقف سراسری · ':'')+(d.health||'');
   $('rate').parentElement.hidden=!d.category_only;
   const box = $('users');
@@ -856,10 +886,23 @@ async function doExport(){
   busy(false);
 }
 
+let reportGeneration=0;
+const jalali = iso => new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'Asia/Tehran',dateStyle:'medium'}).format(new Date(iso+'T12:00:00Z'));
 async function loadStats(){
+  const generation=++reportGeneration;
   const days = $('days').value || '1';
   const d = await api('api/stats?days=' + days);
   if (!d) return;
+  if(generation!==reportGeneration)return;
+  if(d.start && d.end) d.label=jalali(d.start)+(d.start===d.end?'':' تا '+jalali(d.end))+(d.log_ok?'':' · داده در دسترس نیست');
+  $('csv').disabled=!d.log_ok;
+  $('csv').onclick=()=>{
+    const rows=[['شناسه','کاربر','مشمول (بایت)','اضافه (بایت)','جمع (بایت)'],...d.users.map(u=>[u.id,u.username,u.raw,u.extra,u.weighted])];
+    const quote=x=>'"'+String(x??'').replace(/^[ =+@-]/,c=>"'"+c).replaceAll('"','""')+'"';
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([String.fromCharCode(65279)+rows.map(r=>r.map(quote).join(',')).join(String.fromCharCode(10))],{type:'text/csv;charset=utf-8'}));
+    a.download='usage-'+d.start+'-'+d.end+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
   const rawLabel = d.category_only ? 'ترافیک مشمول' : 'مصرف واقعی';
   const totalLabel = d.category_only ? 'ترافیک مشمول با ضریب' : 'مجموع مصرف';
   $('stats-sub').textContent = d.label + ' · ضریب عمومی فعلی ' + d.multiplier + '×'
@@ -891,6 +934,24 @@ async function loadStats(){
     روزها به وقت تهران حساب می‌شوند.</p>`;
 }
 
+function serviceControls(){
+  const box=$('services');
+  box.replaceChildren();
+  const read=()=>new Set($('domains').value.split(/[,\\n]/).map(s=>s.trim()).filter(Boolean));
+  for(const name of ['instagram','youtube','telegram','whatsapp','tiktok']){
+    const tag='geosite:'+name;
+    const label=document.createElement('label');
+    const toggle=document.createElement('input');
+    toggle.type='checkbox';toggle.style.width='auto';toggle.checked=read().has(tag);
+    toggle.onchange=()=>{
+      const values=read();
+      if(toggle.checked)values.add(tag);else values.delete(tag);
+      $('domains').value=[...values].join(String.fromCharCode(10));
+    };
+    label.append(toggle,' '+name);box.append(label);
+  }
+}
+$('domains').oninput=serviceControls;
 async function loadSettings(){
   const d = await api('api/settings');
   if (!d) return;
@@ -900,6 +961,7 @@ async function loadSettings(){
   toggle.disabled = false;
   $('mult').value = d.multiplier;
   $('domains').value = d.domains.join('\\n');
+  serviceControls();
   $('paths').textContent = 'فایل زنده: ' + d.env_file + ' · کاربران: ' + d.user_count + ' نفر';
 }
 async function setMultiplierEnabled(enabled){
@@ -921,6 +983,7 @@ async function setMultiplierEnabled(enabled){
 async function saveSettings(kind){
   const multiplier = parseFloat($('mult').value);
   const domains = $('domains').value;
+  if(kind==='domains' && !confirm('تغییر قوانین خروجی می‌تواند اتصال کاربران مشمول را تحت تأثیر قرار دهد. ادامه می‌دهید؟'))return;
   busy(true);
   flash(kind === 'domains' ? 'ذخیره دامنه و اعمال روی خروجی…' : 'ذخیره ضریب…', 'warn');
   try {
@@ -1080,6 +1143,27 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*json_bytes({"error": "auth"}, 401))
             return
         with _export_lock:
+            if path == "/api/users/group" and CONTROLLER_ENABLED:
+                try:
+                    cli = load_cli()
+                    data = self._read_json()
+                    ids = set(map(int, data["ids"]))
+                    paused = data["paused"]
+                    if not ids or not isinstance(paused, bool) or not ids.issubset(cli.current_ids()):
+                        raise ValueError
+                    with open(cli.PAUSED_LOCK, "a+") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        old = set(cli.read_paused())
+                        new = old | ids if paused else old - ids
+                        if new != old:
+                            cli.write_paused(sorted(new))
+                            apply_membership(cli, lambda: cli.write_paused(sorted(old)))
+                    self._ok({"message": "وضعیت گروه بررسی و ثبت شد."})
+                except (KeyError, ValueError, TypeError):
+                    self._fail("انتخاب گروه نامعتبر است.")
+                except Exception:
+                    self._fail("اعمال گروهی تأیید نشد. وضعیت خروجی را بررسی کنید.", 500)
+                return
             if path == "/api/rates" and ACCOUNTING_DB and CONTROLLER_ENABLED:
                 try:
                     data = self._read_json()
@@ -1298,7 +1382,7 @@ class Handler(BaseHTTPRequestHandler):
             if not math.isfinite(mult) or not 1 <= mult <= 10:
                 self._fail("ضریب باید بین ۱ و ۱۰ باشد.")
                 return
-            if "domains" in data and data["domains"] not in (None, ""):
+            if data.get("apply_domains") and "domains" in data:
                 domains = parse_domains(str(data["domains"]))
             else:
                 domains = list(cur.domains)

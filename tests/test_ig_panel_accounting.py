@@ -165,6 +165,26 @@ def test_panel_reports_posted_category_charges_in_tehran_day(tmp_path, monkeypat
         monkeypatch.setitem(sys.modules, "fcntl", ModuleType("fcntl"))
     app = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deploy/panels/ig-mult-web/app.py"))
     assert app["posted_category_totals"]({"2026-12-01"}) == {1: (105, 315)}
+    from types import SimpleNamespace
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            CREATE TABLE users(id, username, status);
+            INSERT INTO users VALUES (1,'former','active'),(2,'current','active');
+            INSERT INTO shahrah_ig_usage VALUES (2,'2026-12-01 11:00:00',20,20);
+        """)
+    cli = SimpleNamespace(
+        load_settings=lambda: Settings(user_ids=[2], multiplier=2),
+        current_ids=lambda: [2], today_str=lambda: "2026-12-01",
+        stats_date_span=lambda n: {"2026-12-01"}, STATS_LOG=tmp_path / "missing",
+        tag_for=str, format_bytes=str, ig_extra_bytes=lambda x, m: 0,
+    )
+    monkeypatch.setitem(app["stats_payload"].__globals__, "_cli", cli)
+    stats = app["stats_payload"](1)
+    assert stats["totals"]["ig"] == 125 and stats["totals"]["extra"] == 335
+    assert stats["users"][1]["historical"]
+    members = app["list_payload"]()["users"]
+    assert len(members) == 1 and members[0]["ig"] == 20
+
 
 
 def test_supplemental_charge_can_exclude_other_exits(monkeypatch):
