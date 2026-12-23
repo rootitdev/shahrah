@@ -1455,7 +1455,7 @@ def last_settlement(admin_id: int) -> dict | None:
         ).fetchone()
         if not row:
             return None
-        return dict(row)
+        return ledger.adjusted(row, ledger.adjustments(conn))
     finally:
         conn.close()
 
@@ -2781,7 +2781,9 @@ def history_payload(admin_id: int) -> dict:
             (admin_id,),
         ).fetchall()
         items = []
-        for r in rows:
+        changes = ledger.adjustments(conn)
+        for row in rows:
+            r = ledger.adjusted(row, changes)
             items.append(
                 {
                     "id": r["id"],
@@ -5338,6 +5340,13 @@ class Handler(BaseHTTPRequestHandler):
         is_op = sess["role"] == "op"
         data = self._read_json()
         try:
+            if path == "/api/audit/classify":
+                if not is_op or self.headers.get("X-Shadow-Review") != "1":
+                    self._fail("دسترسی ندارید.", 403)
+                    return
+                shadow_sales.classify(_cfg["DB_PATH"], PG_PATH, DEFAULT_PRICE, data, sess["admin_id"])
+                self._ok({"ok": True})
+                return
             if path == "/api/shop/list":
                 hide_id = as_int(data.get("hide_id"))
                 if hide_id < 1:

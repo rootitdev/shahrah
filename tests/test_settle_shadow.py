@@ -115,3 +115,47 @@ def test_member_cannot_open_audit(shop, monkeypatch):
     )
     shop.Handler.do_GET(handler)
     assert blocked == [403]
+
+
+def test_classification_is_parallel_and_bound_to_account_generation(shop):
+    sales = shop.shadow_sales
+    path = shop._cfg["DB_PATH"]
+    db = shop.db()
+    before = list(db.iterdump())
+    assert not sales.sync(path,shop.PG_PATH,2500)["pending"]
+    with sqlite3.connect(shop.PG_PATH) as panel:
+        panel.execute("UPDATE users SET username='replacement',created_at='2026-12-01 10:00:00'")
+    event = sales.sync(path,shop.PG_PATH,2500)["pending"][0]
+    choice = dict(event=event["id"], kind="sale", note="receipt confirmed", amount=40000)
+    sales.classify(path,shop.PG_PATH,2500,choice,1)
+    with pytest.raises(ValueError):
+        sales.classify(path,shop.PG_PATH,2500,choice,1)
+    data = sales.sync(path,shop.PG_PATH,2500)
+    assert not data["pending"] and data["reviewed"][0]["amount"] == 40000
+    assert before == list(db.iterdump())
+    db.close()
+
+
+def test_adjustment_preserves_original_and_cannot_repeat(shop):
+    import sale_adjustments as corrections
+    db = shop.db()
+    db.execute("ATTACH DATABASE ? AS pg",(str(shop.PG_PATH),))
+    db.execute("UPDATE pg.users SET created_at='2020-01-01 00:00:00'")
+    db.execute("UPDATE pay_order SET status='paid',paid_ts=?",(time.time()-50,))
+    shop.ledger.scan_admin(db,1,[dict(id=1,username="test",data_limit=20*shop.GIB)],as_int=shop.as_int)
+    db.execute("INSERT INTO ledger VALUES(1,1,?)",(20*shop.GIB,))
+    db.execute("INSERT INTO settlement(admin_id,ts,kind,delta_bytes,toman,users) "
+               "VALUES(1,?,'charge',?,50000,1)",(time.time(),20*shop.GIB))
+    db.execute("INSERT INTO settlement_item VALUES(1,1,'test',0,?,?)",(20*shop.GIB,20*shop.GIB))
+    args = dict(order_id=1,uid=1,admin=1,previous_gib=20,purchased_gib=7,rate=2500,settlement_id=1)
+    db.execute("BEGIN IMMEDIATE")
+    corrections.correct(db,**args)
+    db.commit()
+    assert shop.history_payload(1)["items"][0]["toman"] == 17500
+    assert db.execute("SELECT toman FROM settlement").fetchone()[0] == 50000
+    assert shop.debt_for(1) == 750
+    db.execute("BEGIN IMMEDIATE")
+    with pytest.raises(ValueError):
+        corrections.correct(db,**args)
+    db.rollback()
+    db.close()

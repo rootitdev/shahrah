@@ -20,6 +20,15 @@ button,input,select{font:inherit;background:#1a304a;border:1px solid #37526e;col
 <section><h2 id="ititle">نیازمند بررسی</h2>
 <p>اختلاف مثبت یعنی برآورد دفتر فعلی بیشتر است. تغییر دستی حجم، بخشودگی و فاصلهٔ ثبت پرداخت تا تسویه می‌توانند اختلاف ایجاد کنند. هیچ مبلغی را صرفاً بر این مبنا اصلاح نکنید.</p>
 <div class="scroll" id="issues"></div></section>
+<section><h2>اسناد اصلاحی</h2><p>مبلغ اصلاح از فروش کسر می‌شود. دریافتی اولیه، سفارش مشتری و بدهی نماینده دست‌نخورده می‌مانند.</p><div class="scroll" id="changes"></div></section>
+<section><h2>بررسی تغییر حساب</h2><p>فقط در دفتر موازی ثبت می‌شود. برای هر تغییر یک بار تصمیم بگیرید. نرخ و مبلغ فروش را از روی رسید بررسی کنید.</p>
+<form class="tools" id="review">
+<select id="event" required></select>
+<select id="kind" required><option value="">انتخاب نوع</option><option value="sale">فروش</option><option value="gift">هدیه</option><option value="correction">اصلاح مدیریتی</option></select>
+<input type="number" id="amount" min="1" max="1000000000000" placeholder="مبلغ فروش به تومان" hidden>
+<input id="note" required maxlength="180" placeholder="دلیل تصمیم بدون اطلاعات حساس">
+<button id="submitReview">ثبت در دفتر موازی</button></form>
+<p id="reviewResult"></p><div class="scroll" id="reviewed"></div></section>
 <section><h2>پیامک‌های نیازمند تطبیق</h2>
 <p>حداکثر ۳۰۰ پیامک اخیر در این وضعیت‌ها · عدد خام بانک ممکن است ریال یا تومان باشد. این فهرست به معنی طلب یا پرداخت قطعی نیست.</p>
 <select id="status"><option value="">همه وضعیت‌ها</option></select><div id="payments" class="scroll" style="max-height:320px"></div></section>
@@ -45,11 +54,11 @@ function agents(){
  const threshold=Number(el('limit').value);
  table('agents',['نماینده','سفارش','فروش آنلاین','دستی','وصولی','ماندهٔ رسمی','وضعیت'],Object.entries(d.agents).sort((a,b)=>b[1].sales-a[1].sales).map(([id,a])=>[name(id),a.count,a.sales,a.manual,a.received,a.debt,threshold>0&&a.debt>=threshold?'بررسی اعتبار':'—']));
 }
-const titles=['سفارش','زمان','نماینده','مشتری','گیگ','روز','ساعت','قیمت پلن','مبلغ سفارش','نرخ مشاهده‌شده'];
+const titles=['سفارش','زمان','نماینده','مشتری','گیگ','روز','ساعت','قیمت پلن','مبلغ سفارش','نرخ مشاهده‌شده','تطبیق'];
 function orders(){
  const q=el('search').value.trim().toLowerCase().replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
  filtered=d.orders.filter(r=>(!el('who').value||String(r.admin_id)===el('who').value)&&
- (r.username.toLowerCase().includes(q)||String(r.id).includes(q))).map(r=>[r.id,stamp(r.paid_ts),name(r.admin_id),r.username,r.gib||'نامحدود',r.days,r.hours,r.price_toman,r.pay_amount,r.observed_rate]);
+ (r.username.toLowerCase().includes(q)||String(r.id).includes(q))).map(r=>[r.id,stamp(r.paid_ts),name(r.admin_id),r.username,r.gib||'نامحدود',r.days,r.hours,r.price_toman,r.pay_amount,r.observed_rate,r.state]);
  const n=Math.max(1,Math.ceil(filtered.length/10));page=Math.max(0,Math.min(page,n-1));
  table('orders',titles,filtered.slice(page*10,page*10+10));el('pages').textContent=fmt(page+1)+' / '+fmt(n);
  el('prev').disabled=!page;el('next').disabled=page===n-1;
@@ -61,6 +70,29 @@ function payments(){
  table('payments',['پیامک','زمان','نماینده','وضعیت','مبلغ خام'],items.map(r=>[r.id,stamp(r.ts),name(r.admin_id),messages[r.status],r.amount]));
 }
 el('status').onchange=payments;
+const labels={sale:'فروش',gift:'هدیه',correction:'اصلاح مدیریتی'};
+function reviews(){
+ table('changes',['سفارش','شناسه حساب','سند','قبل (گیگ)','بعد (گیگ)','تغییر تومان'],d.corrections.map(r=>[r.order_id,r.user_id,r.settlement_id||'باز',r.previous_bytes/1073741824,r.corrected_bytes/1073741824,r.change_toman]));
+ el('event').replaceChildren(new Option('انتخاب تغییر',''),...d.pending.map(r=>new Option(r.name+' · '+r.uid+' · '+(r.volume?r.volume/1073741824:'نامحدود')+' · '+stamp(r.observed),r.id)));
+ table('reviewed',['تاریخ','حساب','نوع','تومان','توضیح'],d.reviewed.map(r=>[stamp(r.ts),r.name,labels[r.kind],r.amount,r.note]));
+}
+el('kind').onchange=()=>{
+ const sale=el('kind').value==='sale';
+ el('amount').required=sale;el('amount').hidden=!sale;el('amount').disabled=!sale;
+};
+el('review').onsubmit=async e=>{
+ e.preventDefault();
+ const kind=el('kind').value;
+ const body={kind,event:Number(el('event').value),note:el('note').value.trim(),amount:kind==='sale'?Number(el('amount').value):0};
+ if(!body.note||!confirm(el('event').selectedOptions[0].text+' · '+labels[kind]+' · '+fmt(body.amount)+' تومان، ثبت شود؟'))return;
+ el('submitReview').disabled=true;
+ try{
+  const res=await fetch('api/audit/classify',{method:'POST',headers:{'Content-Type':'application/json','X-Shadow-Review':'1'},body:JSON.stringify(body)});
+  if(!res.ok)throw Error();
+  el('review').reset();el('kind').onchange();el('reviewResult').textContent='تصمیم در دفتر موازی ثبت شد.';await load();
+ }catch{el('reviewResult').textContent='ثبت تأیید نشد. ابتدا گزارش را به‌روز کنید.'}
+ finally{el('submitReview').disabled=false}
+};
 async function load(){
  el('refresh').disabled=true;
  try{
@@ -75,7 +107,7 @@ async function load(){
   table('issues',['نماینده','شناسه مشتری','موضوع','مقدار یا شناسه'],d.issues.map(([id,...r])=>[name(id),...r]));
   table('months',['ماه','سفارش','فروش آنلاین','فروش دستی','وصولی','هزینه','خالص وصولی'],Object.keys(d.monthly).sort().reverse().map(k=>{const m=d.monthly[k];return [k,m.count,m.sales,m.manual,m.received,m.costs,m.received+m.manual-m.costs]}));
   el('who').replaceChildren(new Option('همه نماینده‌ها',''),...Object.keys(d.agents).map(i=>new Option(name(i),i)));
-  agents();orders();payments();
+  agents();orders();payments();reviews();
  }catch{el('error').textContent='به‌روزرسانی ناموفق بود. دسترسی و زمان آخرین گزارش را بررسی کنید.'}
  finally{el('refresh').disabled=false}
 }

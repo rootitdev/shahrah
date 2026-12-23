@@ -442,6 +442,26 @@ def ym_label_fa(ym: str) -> str:
     return f"{name} {jy}"
 
 
+def adjustments(conn):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sale_adjustment'").fetchone():
+        return {}
+    return {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT settlement_id,sum(change_bytes),sum(change_toman) FROM sale_adjustment "
+        "WHERE settlement_id IS NOT NULL GROUP BY settlement_id")}
+
+
+def adjusted(row, changes):
+    result = dict(row)
+    if row["id"] in changes:
+        volume, amount = changes[row["id"]]
+        result["original_toman"] = row["toman"]
+        result["toman"] += amount
+        result["delta_bytes"] += volume
+        result["note"] = (f"اصلاح فروش {amount:+,} تومان · دریافت اولیه {row['toman']:,} تومان · "
+                          + (row["note"] or ""))
+    return result
+
+
 def monthly_sales(conn: sqlite3.Connection, months: int = 12, admin_id: int | None = None) -> dict:
     """Aggregate settlements and paid unlimited orders by Jalali month (Tehran)."""
     months = max(1, min(36, int(months)))
@@ -452,10 +472,12 @@ def monthly_sales(conn: sqlite3.Connection, months: int = 12, admin_id: int | No
         where += " AND admin_id=?"
         args.append(admin_id)
     rows = conn.execute(
-        f"SELECT admin_id, ts, kind, delta_bytes, toman, users, note, "
+        f"SELECT id, admin_id, ts, kind, delta_bytes, toman, users, note, "
         f"COALESCE(method, '') AS method, 0 AS unlimited FROM settlement {where} ORDER BY ts",
         args,
     ).fetchall()
+    changes = adjustments(conn)
+    rows = [adjusted(row, changes) for row in rows]
     if conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pay_order'"
     ).fetchone():
