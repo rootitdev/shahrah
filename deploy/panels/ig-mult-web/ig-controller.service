@@ -1,0 +1,14 @@
+[Unit]
+Description=Check Shahrah multiplier controller and exit
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/shahrah/ig-controller/config.env
+ExecStart=/usr/bin/python3 -B /usr/local/lib/instagram-multiplier/ig_controller.py --database ${IG_ACCOUNTING_DB} --node ${IG_NODE_ID} --exit ${IG_EXIT} --identity ${IG_IDENTITY} --known-hosts ${IG_KNOWN_HOSTS}
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pasarguard
+ProtectHome=yes
+PrivateTmp=yes

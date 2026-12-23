@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -53,6 +54,65 @@ func inject(raw []byte, access, errLog string) []byte {
 		return raw
 	}
 	return out
+}
+
+// addCategories is opt-in for direct-only exits. Policy files are written by
+// the host administrator. Existing routing rules take precedence.
+func addCategories(raw, policy []byte) ([]byte, error) {
+	var settings struct {
+		Enabled bool     `json:"enabled"`
+		Users   []int    `json:"user_ids"`
+		Domains []string `json:"domains"`
+	}
+	if err := json.Unmarshal(policy, &settings); err != nil {
+		return raw, err
+	}
+	if !settings.Enabled || len(settings.Users) == 0 {
+		return raw, nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return raw, err
+	}
+	outbounds, _ := cfg["outbounds"].([]any)
+	if len(outbounds) == 0 || len(settings.Domains) == 0 {
+		return raw, fmt.Errorf("missing default outbound or category domains")
+	}
+	direct, _ := outbounds[0].(map[string]any)
+	if direct["protocol"] != "freedom" {
+		return raw, fmt.Errorf("category policy requires a direct default outbound")
+	}
+	routing, _ := cfg["routing"].(map[string]any)
+	if routing == nil {
+		routing = map[string]any{}
+		cfg["routing"] = routing
+	}
+	rules, _ := routing["rules"].([]any)
+	seen := map[int]bool{}
+	for _, uid := range settings.Users {
+		if uid < 1 || seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		label := strconv.Itoa(uid)
+		tag := "CAT-instagram-u" + label
+		copyOutbound := make(map[string]any, len(direct))
+		for key, value := range direct {
+			copyOutbound[key] = value
+		}
+		copyOutbound["tag"] = tag
+		outbounds = append(outbounds, copyOutbound)
+		rules = append(rules, map[string]any{
+			"type": "field", "ruleTag": tag, "user": []string{label},
+			"domain": settings.Domains, "outboundTag": tag,
+		})
+	}
+	cfg["outbounds"], routing["rules"] = outbounds, rules
+	result, err := json.Marshal(cfg)
+	if err != nil {
+		return raw, err
+	}
+	return result, nil
 }
 
 func usesStdin(args []string) bool {
@@ -107,6 +167,15 @@ func main() {
 		os.Exit(1)
 	}
 	raw = inject(raw, access, errLog)
+	if policy, err := os.ReadFile(env("XRAY_IG_POLICY", "/var/lib/shahrah/ig-policy.json")); err == nil {
+		if updated, err := addCategories(raw, policy); err == nil {
+			raw = updated
+		} else {
+			fmt.Fprintf(os.Stderr, "xray-access-launcher: category policy: %v\n", err)
+		}
+	} else if !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "xray-access-launcher: read category policy: %v\n", err)
+	}
 
 	// Temp file under the bind-mount (large cores exceed pipe capacity; pipe+exec races).
 	tmpDir := "/var/lib/pg-node/tmp"

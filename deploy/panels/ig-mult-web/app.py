@@ -2,25 +2,33 @@
 """Web UI for instagram-multiplier on Exit. Stdlib only. Separate login from PasarGuard."""
 from __future__ import annotations
 
+import base64
 import fcntl
 import hashlib
 import hmac
 import importlib.util
 import json
+import math
 import os
 import re
+import sqlite3
+import subprocess
 import threading
 import time
-from datetime import datetime
+from contextlib import closing
+from datetime import date, datetime, time as day_time, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 CFG_PATH = Path(os.environ.get("IG_WEB_CFG", "/etc/ig-mult-web/config.env"))
 ENV_FILE = Path(os.environ.get("IG_MULT_ENV", "/etc/shahrah/ig-mult.env"))
 ENV_LOCK = Path("/etc/shahrah/.ig-mult.env.lock")
 CONTROL_ONLY = os.environ.get("IG_MULT_CONTROL_ONLY") == "1"
+CONTROLLER_ENABLED = os.environ.get("IG_MULT_CONTROLLER_ENABLED") == "1"
+ACCOUNTING_DB = os.environ.get("IG_ACCOUNTING_DB")
 PBKDF_ITERS = 200_000
 LOGIN_WINDOW = 60.0
 LOGIN_MAX = 12
@@ -30,7 +38,28 @@ DOM_RE = re.compile(
 CLI_CANDIDATES = (Path("/usr/local/sbin/instagram-multiplier"),)
 
 _lock = threading.RLock()
-_export_lock = threading.Lock()
+_export_lock = threading.RLock()
+RATES = Path("/etc/shahrah/ig-rates.json")
+
+
+def user_rates():
+    return json.loads(RATES.read_text()) if RATES.exists() else {}
+
+
+def controller_health():
+    if not CONTROLLER_ENABLED:
+        return ""
+    try:
+        info = subprocess.check_output(["systemctl", "show", "ig-controller",
+            "-p", "Result", "-p", "ExecMainExitTimestampMonotonic"], text=True, timeout=2)
+        fields = dict(line.split("=", 1) for line in info.splitlines())
+        age = int(time.monotonic() - int(fields["ExecMainExitTimestampMonotonic"]) / 1e6)
+        if fields["Result"] == "success" and 0 <= age < 660:
+            return f"آخرین اجرای موفق کنترل‌کننده {age // 60} دقیقه پیش"
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    return "هشدار · اجرای اخیر کنترل‌کننده تأیید نشد"
+
 _cfg: dict[str, str] = {}
 _login_hits: dict[str, list[float]] = {}
 _cli = None
@@ -196,6 +225,17 @@ def today_stats_map(ids: list[int]) -> dict[int, object]:
 
 def list_payload() -> dict:
     cli = load_cli()
+    if ACCOUNTING_DB:
+        report = stats_payload(1)
+        users = [row for row in report["users"] if not row.get("historical")]
+        rates = user_rates()
+        for row in users:
+            row["rate"] = rates.get(str(row["id"]))
+            if not report["log_ok"]:
+                row.update(raw_h="—", extra_h="—", weighted_h="—")
+        return dict(users=users, count=len(users), multiplier=report["multiplier"],
+                    today=cli.today_str(), paused_count=sum(u["paused"] for u in users),
+                    health=controller_health(), enabled=report["enabled"], category_only=True)
     settings = cli.load_settings()
     ids = cli.current_ids()
     paused = set(cli.read_paused()) if hasattr(cli, "read_paused") else set()
@@ -214,6 +254,33 @@ def list_payload() -> dict:
     }
 
 
+def posted_category_totals(dates: set[str]) -> dict[int, tuple[int, int]] | None:
+    if not ACCOUNTING_DB:
+        return None
+    zone = ZoneInfo(os.environ.get("IG_STATS_TZ") or "Asia/Tehran")
+    start = date.fromisoformat(min(dates))
+    end = date.fromisoformat(max(dates)) + timedelta(days=1)
+    bounds = [
+        datetime.combine(day, day_time(), zone).astimezone(timezone.utc)
+        .replace(tzinfo=None).isoformat(sep=" ")
+        for day in (start, end)
+    ]
+    try:
+        uri = Path(ACCOUNTING_DB).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
+            return {
+                uid: (category, extra)
+                for uid, category, extra in db.execute("""
+                    SELECT user_id, SUM(category_bytes), SUM(extra_bytes)
+                    FROM shahrah_ig_usage
+                    WHERE bucket >= ? AND bucket < ?
+                    GROUP BY user_id
+                """, bounds)
+            }
+    except sqlite3.Error:
+        return None
+
+
 def stats_payload(days: int) -> dict:
     cli = load_cli()
     settings = cli.load_settings()
@@ -230,13 +297,17 @@ def stats_payload(days: int) -> dict:
     )
     cov = None
     try:
-        cov = cli.stats_coverage(cli.STATS_LOG)
+        cov = None if ACCOUNTING_DB else cli.stats_coverage(cli.STATS_LOG)
     except Exception:  # noqa: BLE001
         pass
     if n > 1 and cov and cov > min(dates):
         label += f" · داده فقط از {cov}"
     agg = {}
-    log_ok = cli.STATS_LOG.exists()
+    log_ok = not ACCOUNTING_DB and cli.STATS_LOG.exists()
+    posted = posted_category_totals(dates)
+    current = set(ids)
+    if posted:
+        ids = list(ids) + sorted(set(posted) - current)
     if ids and log_ok:
         agg = cli.aggregate_ig_stats(cli.STATS_LOG, ids, dates=dates)
     info = cli.names_by_id(ids) if ids else {}
@@ -244,18 +315,24 @@ def stats_payload(days: int) -> dict:
         pack_user(uid, info.get(uid), agg.get(uid), settings.multiplier, uid in paused)
         for uid in ids
     ]
-    tot = {
-        "ig": sum(r["ig"] for r in rows if not r["paused"]),
-        "extra": sum(r["extra"] for r in rows if not r["paused"]),
-        "weighted": sum(r["weighted"] for r in rows if not r["paused"]),
-        "raw": sum(r["raw"] for r in rows if not r["paused"]),
-    }
-    active = sum(1 for r in rows if r["ig"] and not r["paused"])
+    if posted is not None:
+        log_ok = True
+        for row in rows:
+            row["historical"] = row["id"] not in current
+            category, extra = posted.get(row["id"], (0, 0))
+            for key, value in (("raw", category), ("ig", category), ("extra", extra),
+                               ("weighted", category + extra)):
+                row[key], row[key + "_h"] = value, cli.format_bytes(value)
+    included = rows if posted is not None else [row for row in rows if not row["paused"]]
+    tot = {key: sum(row[key] for row in included) for key in ("ig", "extra", "weighted", "raw")}
+    active = sum(1 for r in rows if r["ig"])
     return {
         "days": n,
         "label": label,
         "multiplier": settings.multiplier,
         "log_ok": log_ok,
+        "category_only": bool(ACCOUNTING_DB),
+        "enabled": settings.enabled,
         "log_path": str(cli.STATS_LOG),
         "users": rows,
         "totals": {
@@ -346,16 +423,31 @@ def save_env(multiplier: float, domains: list[str], *, enabled: bool | None = No
         fh.close()
 
 
+def apply_membership(cli, undo):
+    try:
+        return run_export()
+    except Exception:
+        undo()
+        raise
+
+
 def run_export() -> str:
-    if CONTROL_ONLY:
+    if CONTROL_ONLY and not CONTROLLER_ENABLED:
         return "اعمال روی خروجی‌ها از این پنل هنوز متصل نیست."
     cli = load_cli()
     if not _export_lock.acquire(blocking=False):
         raise cli.CliError("یک export دیگر در حال اجراست. کمی صبر کنید.")
     try:
-        return cli.export_now() or "export انجام شد."
+        return apply_multiplier_policy(cli)
     finally:
         _export_lock.release()
+
+
+def apply_multiplier_policy(cli):
+    if CONTROLLER_ENABLED:
+        subprocess.run(["systemctl", "start", "ig-controller.service"], check=True, timeout=30)
+        return "تنظیمات توسط کنترل‌کننده اعمال شد."
+    return cli.export_now() or "export انجام شد."
 
 
 def resolve_add(q: str) -> dict:
@@ -392,6 +484,7 @@ LOGIN_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ضریب اینستا</title>
+<link rel="icon" type="image/png" href="/ig/favicon.ico">
 <style>
 :root { --bg:#0b1220; --card:#152036; --line:#243656; --txt:#e8eef9; --mut:#8aa0c2; }
 * { box-sizing:border-box; }
@@ -403,6 +496,13 @@ label { display:block; font-size:12px; color:var(--mut); margin:12px 0 6px; }
 input { width:100%; padding:11px 12px; border-radius:10px; border:1px solid var(--line); background:#0d1728; color:var(--txt); font-size:15px; }
 button { width:100%; margin-top:18px; padding:12px; border:0; border-radius:11px; background:linear-gradient(180deg,#2dd4bf,#0f766e); color:#042f2e; font-weight:800; cursor:pointer; }
 .err { background:#3f1d2a; color:#fecdd3; padding:8px 10px; border-radius:8px; margin-bottom:12px; font-size:13px; }
+.ig-bar{display:grid;grid-template-columns:30% 1fr 25%;align-items:center;gap:8px;margin:14px 0;overflow-wrap:anywhere}
+.ig-bar progress{accent-color:#36d4be;width:100%}
+#users .item{margin:12px 0;padding:16px;border:1px solid #293d59;border-radius:16px}
+#stats-table{overflow:auto;margin-top:24px}
+#today-hint{color:#8cdad2}
+#rate{max-width:180px}
+@media(max-width:720px){.row,#users .item{flex-wrap:wrap}#users .row{max-width:100%}.ig-bar{font-size:12px}}
 </style>
 </head>
 <body>
@@ -426,6 +526,7 @@ APP_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ضریب اینستا</title>
+<link rel="icon" type="image/png" href="/ig/favicon.ico">
 <style>
 :root { --bg:#0b1220; --card:#121c2f; --line:#243656; --txt:#e8eef9; --mut:#8aa0c2; --acc:#2dd4bf; --ok:#34d399; --side:#0e1728; }
 * { box-sizing:border-box; }
@@ -500,6 +601,13 @@ th { color:var(--mut); font-weight:700; }
   aside.menu { height:auto; position:relative; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .kpi { grid-template-columns:1fr 1fr; }
 }
+.ig-bar{display:grid;grid-template-columns:30% 1fr 25%;align-items:center;gap:8px;margin:14px 0;overflow-wrap:anywhere}
+.ig-bar progress{accent-color:#36d4be;width:100%}
+#users .item{margin:12px 0;padding:16px;border:1px solid #293d59;border-radius:16px}
+#stats-table{overflow:auto;margin-top:24px}
+#today-hint{color:#8cdad2}
+#rate{max-width:180px}
+@media(max-width:720px){.row,#users .item{flex-wrap:wrap}#users .row{max-width:100%}.ig-bar{font-size:12px}}
 </style>
 </head>
 <body>
@@ -518,10 +626,10 @@ th { color:var(--mut); font-weight:700; }
 <header>
   <div>
     <h1>کاربران ضریب</h1>
-    <div class="sub" id="users-sub">نام کاربری پنل را اضافه کنید؛ بعد قوانین روی ایران اعمال می‌شود.</div>
+    <div class="sub" id="users-sub">نام کاربری پنل را اضافه کنید؛ بعد قوانین روی خروجی اعمال می‌شود.</div>
   </div>
   <div class="actions">
-    <button class="btn" id="export" type="button">اعمال روی ایران</button>
+    <button class="btn" id="export" type="button">اعمال روی خروجی</button>
     <form method="post" action="logout"><button class="ghost" type="submit">خروج</button></form>
   </div>
 </header>
@@ -536,8 +644,11 @@ th { color:var(--mut); font-weight:700; }
   </section>
   <section class="card">
     <h2>لیست فعلی</h2>
-    <p class="hint" id="today-hint">حجم امروز از لاگ آمار Exit</p>
-    <div id="users"></div>
+    <p class="hint" id="today-hint"></p>
+    <div class="row"><input id="find-user" placeholder="جستجوی نام یا شناسه">
+<input id="rate" type="number" min="1" max="10" step="0.1" placeholder="ضریب اختصاصی">
+<button class="btn" id="assign">ثبت برای انتخاب‌ها</button><button class="ghost" id="inherit">بازگشت به ضریب عمومی</button></div>
+<div id="users"></div>
   </section>
 </div>
 </div>
@@ -560,7 +671,7 @@ th { color:var(--mut); font-weight:700; }
 </header>
 <div class="pad">
   <div class="kpi" id="kpi"></div>
-  <section class="card"><div id="stats-table"></div></section>
+  <section class="card"><h2>سهم از ترافیک مشمول</h2><div id="bars"></div><div id="stats-table"></div></section>
 </div>
 </div>
 
@@ -568,7 +679,7 @@ th { color:var(--mut); font-weight:700; }
 <header>
   <div>
     <h1>تنظیمات</h1>
-    <div class="sub">ضریب فقط روی Exit اعمال می‌شود. تغییر دامنه نیاز به اعمال روی ایران دارد.</div>
+    <div class="sub">ضریب فقط روی Exit اعمال می‌شود. تغییر دامنه نیاز به اعمال روی خروجی دارد.</div>
   </div>
   <form method="post" action="logout"><button class="ghost" type="submit">خروج</button></form>
 </header>
@@ -601,48 +712,11 @@ th { color:var(--mut); font-weight:700; }
 </header>
 
 <div class="callout">
-<p><b>ریسک فیلتر شدن اینستاگرام را این اسکریپت زیاد نمی‌کند.</b> مسیر سیم همان بک‌هال فعلی است. outbound اضافه فقط یک کلون از همان خروجی آلمان است؛ پروتکل، پورت یا Reality جدید ساخته نمی‌شود. DPI داخل ایران SNI اینستا را از کلاینت نمی‌بیند چون داخل تونل وی‌لس است. اینستاگرام هم فقط IP خروج را می‌بیند؛ ضریب فقط در پنل شما روی حجم حساب می‌شود. فیلتر اینستا در ایران جدا است و این ابزار آن را دور نمی‌زند و امضای تازه‌ای هم به DPI نمی‌دهد.</p>
-</div>
-
-<h2>این ابزار چیست</h2>
-<p>ربات اینستاگرام نیست. برای چند کاربر انتخاب‌شده، ترافیک دامنه‌های تنظیم‌شده (اینستاگرام، یوتیوب، تلگرام، واتس‌اپ و در پیکربندی فعلی چند CDN بزرگسال) روی هستهٔ ایران به outbound جدا <code>CAT-instagram-u&lt;id&gt;</code> می‌رود. همان بک‌هال کلون می‌شود. روی Exit، ingest حجم آن outbound را با ضریب به <code>used_traffic</code> اضافه می‌کند. بقیهٔ کاربران دست‌نخورده می‌مانند.</p>
-
-<h2>چه چیزی ریسک است و چه چیزی نیست</h2>
-<ul>
-<li><b>فیلتر ایران / اینستاگرام:</b> اضافه نمی‌شود. کلاینت همان وی‌پی‌ان قبلی را دارد.</li>
-<li><b>بن شدن اکانت اینستا:</b> این اسکریپت به اینستاگرام وصل نمی‌شود و لاگین/پست نمی‌سازد.</li>
-<li><b>حسابداری:</b> اگر دامنه در لیست نباشد، آن CDN ضریب نمی‌گیرد (کم‌شماری)، نه قطع دسترسی.</li>
-<li><b>هستهٔ ایران:</b> هر کاربر یک rule اضافه می‌کند. برای چند نفر ناچیز است؛ برای ده‌ها نفر جدول routing شلوغ‌تر می‌شود.</li>
-<li><b>اعمال روی ایران:</b> همان <code>iran-sync-export</code> است. هسته را با قوانین جدید می‌فرستد؛ نود پنل را Enable نکنید.</li>
-</ul>
-
-<h2>صفحه وب</h2>
-<ul>
-<li>آدرس: <code>https://${PANEL_DOMAIN}:2096/ig/</code> — همان TLS پنل، لاگین جدا</li>
-<li>سرویس Exit: <code>ig-mult-web</code> روی <code>127.0.0.1:8788</code></li>
-<li>کاربران / آمار / تنظیمات همان کار CLI را می‌کنند: <code>add</code> <code>remove</code> <code>list</code> <code>stats</code> به‌علاوه ویرایش ضریب و دامنه</li>
-</ul>
-
-<h2>فایل‌های زنده (Exit)</h2>
-<table>
-<tr><th>مسیر</th><th>نقش</th></tr>
-<tr><td><code>/etc/vpn-monitor/instagram-multiplier-users.txt</code></td><td>idهای پنل (mode 600)</td></tr>
-<tr><td><code>/etc/vpn-monitor/instagram-multiplier.env</code></td><td>ضریب و دامنه</td></tr>
-<tr><td><code>/var/log/vpn-path/stats.log</code></td><td>آمار <code>u&lt;id&gt;_raw / _ig / _w</code></td></tr>
-<tr><td><code>/etc/ig-mult-web/config.env</code></td><td>لاگین صفحه</td></tr>
-<tr><td><code>/usr/local/sbin/instagram-multiplier</code></td><td>همان CLI</td></tr>
-</table>
-
-<h2>CLI</h2>
-<pre>instagram-multiplier add &lt;username&gt;
-instagram-multiplier remove &lt;username&gt;
-instagram-multiplier list
-instagram-multiplier stats
-instagram-multiplier stats --days 7</pre>
-<p>نصب مجدد UI: <code>sudo PANEL_BASE=... AUTH_USER=ig AUTH_PASS='...' deploy/panels/ig-mult-web/install.sh</code></p>
-</article>
-</div>
-</div>
+<h2>راهنمای محاسبه</h2>
+<p>مصرف مشمول از شمارنده‌های خروجی ثبت می‌شود. در ضریب ۲، برای هر گیگابایت مشمول یک گیگابایت اضافه کسر می‌شود. ضریب اختصاصی بر ضریب عمومی اولویت دارد.</p>
+<p>گزارش بر اساس زمان تهران است. تغییر ضریب گذشته را بازنویسی نمی‌کند. ردیف سابقه مربوط به حسابی است که دیگر در فهرست نیست.</p>
+<p>ثبت فوری نیست. اجرای موفق کنترل‌کننده به معنی تأیید تعداد قوانین خروجی و تکمیل پردازش است. این شاخص شناسایی تمام دامنه‌ها را تضمین نمی‌کند.</p>
+</div></div></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const segs = location.pathname.replace(/\\/+$/,'').split('/').filter(Boolean);
@@ -674,10 +748,33 @@ async function api(path, body){
   return data;
 }
 
+function filterMembers(){
+  const q = $('find-user').value.trim().toLowerCase();
+  document.querySelectorAll('#users .item').forEach(el=>{
+    const visible = el.querySelector('b').textContent.toLowerCase().includes(q) || el.querySelector('input').value.includes(q);
+    el.style.display = visible ? '' : 'none';
+    if (!visible) el.querySelector('input').checked=false;
+  });
+}
+$('find-user').oninput=filterMembers;
+async function assignRate(rate){
+  const ids = Array.from(document.querySelectorAll('#users input:checked'), el=> Number(el.value));
+  if(!ids.length || (rate!==null && !(rate>=1 && rate<=10))) return flash('حساب و ضریب معتبر انتخاب کنید','err');
+  if(!confirm('تغییر ضریب برای '+ids.length+' حساب به '+(rate??'عمومی')+'؟')) return;
+  try {
+    const d=await api('api/rates',{ids,rate});
+    flash(d.message,'ok');
+    await loadUsers();
+  } catch(e){flash(e.message,'err')}
+}
+$('assign').onclick=()=>assignRate(Number($('rate').value));
+$('inherit').onclick=()=>assignRate(null);
 async function loadUsers(){
   const d = await api('api/users');
   if (!d) return;
   $('users-sub').textContent = d.count + ' کاربر · ضریب ' + d.multiplier + '× · متوقف ' + (d.paused_count||0) + ' · حجم ستون‌ها برای ' + d.today;
+  $('today-hint').textContent=(d.enabled===false?'توقف سراسری · ':'')+(d.health||'');
+  $('rate').parentElement.hidden=!d.category_only;
   const box = $('users');
   if (!d.users.length){ box.innerHTML = '<div class="empty">لیست خالی است.</div>'; return; }
   box.innerHTML = d.users.map(u => {
@@ -693,8 +790,10 @@ async function loadUsers(){
     const pauseCls = u.paused ? 'btn' : 'warn-btn';
     return `<div class="${rowCls}" title="${esc(title)}">
     <div>
+      <input type="checkbox" style="width:20px;height:20px" aria-label="انتخاب حساب" value="${u.id}">
+      <span class="pill">${u.rate??d.multiplier}× ${u.rate?'اختصاصی':'عمومی'}</span>
       <b class="${nameCls}">${esc(u.username || ('id ' + u.id))}</b>
-      <div class="mut">امروز: مصرف واقعی ${esc(u.raw_h)} · مصرف ضریب ${esc(u.extra_h)} · مجموع مصرف ${esc(u.weighted_h)} <span class="mut">(id=${u.id})</span>${u.paused?' · ضریب فعلاً اعمال نمی‌شود':''}</div>
+      <div class="mut">امروز · مصرف مشمول ${esc(u.raw_h)} · مصرف ضریب ${esc(u.extra_h)} · مجموع مصرف ${esc(u.weighted_h)} <span class="mut">(id=${u.id})</span>${u.paused?' · ضریب فعلاً اعمال نمی‌شود':''}</div>
     </div>
     <div class="row" style="flex:0 0 auto;align-items:center">
       <span class="pill ${esc(u.status_class)}">${esc(u.status_label)}</span>
@@ -704,6 +803,7 @@ async function loadUsers(){
     </div>
   </div>`;
   }).join('');
+  filterMembers();
   box.querySelectorAll('button[data-del]').forEach(btn => {
     btn.onclick = () => removeUser(btn.getAttribute('data-del') || '');
   });
@@ -728,7 +828,7 @@ async function togglePause(id, isPaused){
 async function addUser(){
   const username = $('username').value.trim();
   if (!username) return;
-  busy(true); flash('در حال افزودن و اعمال روی ایران…', 'warn');
+  busy(true); flash('در حال افزودن و اعمال روی خروجی…', 'warn');
   try {
     const d = await api('api/users/add', {username});
     $('username').value = '';
@@ -738,7 +838,7 @@ async function addUser(){
   busy(false);
 }
 async function removeUser(username){
-  if (!confirm('حذف «' + username + '» از ضریب؟ قوانین ایران هم به‌روز می‌شود.')) return;
+  if (!confirm('حذف «' + username + '» از ضریب؟ قوانین خروجی هم به‌روز می‌شود.')) return;
   busy(true); flash('در حال حذف و اعمال…', 'warn');
   try {
     const d = await api('api/users/remove', {username});
@@ -748,7 +848,7 @@ async function removeUser(username){
   busy(false);
 }
 async function doExport(){
-  busy(true); flash('در حال اعمال روی ایران…', 'warn');
+  busy(true); flash('در حال اعمال روی خروجی…', 'warn');
   try {
     const d = await api('api/export', {});
     flash(d.message || 'اعمال شد.', 'ok');
@@ -760,25 +860,35 @@ async function loadStats(){
   const days = $('days').value || '1';
   const d = await api('api/stats?days=' + days);
   if (!d) return;
-  $('stats-sub').textContent = d.label + ' · ضریب ' + d.multiplier + '×' + (d.log_ok ? '' : ' · لاگ آمار پیدا نشد');
+  const rawLabel = d.category_only ? 'ترافیک مشمول' : 'مصرف واقعی';
+  const totalLabel = d.category_only ? 'ترافیک مشمول با ضریب' : 'مجموع مصرف';
+  $('stats-sub').textContent = d.label + ' · ضریب عمومی فعلی ' + d.multiplier + '×'
+    + (d.enabled ? '' : ' · توقف سراسری')
+    + (d.log_ok ? '' : ' · هنوز داده‌ای از حسابداری ضریب دریافت نشده');
+  const measured = value => d.log_ok ? value : '—';
   $('kpi').innerHTML = [
-    ['کاربر فعال', d.active + '/' + d.users.length],
-    ['مصرف واقعی', d.totals.raw_h],
-    ['مصرف ضریب', d.totals.extra_h],
-    ['مجموع مصرف', d.totals.weighted_h],
+    ['کاربر دارای مصرف', measured(d.active + '/' + d.users.length)],
+    [rawLabel, measured(d.totals.raw_h)],
+    ['مصرف ضریب', measured(d.totals.extra_h)],
+    [totalLabel, measured(d.totals.weighted_h)],
   ].map(([k,v]) => `<div><span class="mut">${k}</span><b>${esc(v)}</b></div>`).join('');
+  $('bars').innerHTML=d.log_ok?d.users.filter(u=>u.ig>0).sort((a,b)=>b.ig-a.ig).slice(0,8).map(u=>
+    `<div class="ig-bar"><b>${esc(u.username||String(u.id))}</b><progress max="${d.totals.ig}" value="${u.ig}"></progress><span>${esc(u.ig_h)}</span></div>`).join(''):'';
   if (!d.users.length){ $('stats-table').innerHTML = '<div class="empty">کسی در لیست نیست.</div>'; return; }
     $('stats-table').innerHTML = `<table>
-    <thead><tr><th>نام کاربری</th><th>مصرف واقعی</th><th>مصرف ضریب</th><th>مجموع مصرف</th></tr></thead>
+    <thead><tr><th>نام کاربری</th><th>${rawLabel}</th><th>مصرف ضریب</th><th>${totalLabel}</th></tr></thead>
     <tbody>${d.users.map(u => `<tr class="${u.paused?'row-paused':(!u.in_panel?'row-missing':(u.status==='limited'?'row-limited':''))}">
-      <td><b class="${u.in_panel?'':'name-missing'}">${esc(u.username || ('id '+u.id))}</b>${(u.paused || u.status!=='active') ? ` <span class="pill ${u.paused?'st-paused':esc(u.status_class)}">${u.paused?'متوقف':esc(u.status_label)}</span>` : ''}</td>
-      <td class="num">${esc(u.raw_h)}</td>
-      <td class="num">${esc(u.extra_h)}</td>
-      <td class="num">${esc(u.weighted_h)}</td>
+      <td>${u.historical?'سابقه · ':''}<b class="${u.in_panel?'':'name-missing'}">${esc(u.username || ('id '+u.id))}</b>${(u.paused || u.status!=='active') ? ` <span class="pill ${u.paused?'st-paused':esc(u.status_class)}">${u.paused?'متوقف':esc(u.status_label)}</span>` : ''}</td>
+      <td class="num">${esc(measured(u.raw_h))}</td>
+      <td class="num">${esc(measured(u.extra_h))}</td>
+      <td class="num">${esc(measured(u.weighted_h))}</td>
     </tr>`).join('')}
-    <tr><th>جمع</th><th class="num">${esc(d.totals.raw_h)}</th><th class="num">${esc(d.totals.extra_h)}</th><th class="num">${esc(d.totals.weighted_h)}</th></tr>
+    <tr><th>جمع</th><th class="num">${esc(measured(d.totals.raw_h))}</th><th class="num">${esc(measured(d.totals.extra_h))}</th><th class="num">${esc(measured(d.totals.weighted_h))}</th></tr>
     </tbody></table>
-    <p class="hint">مصرف واقعی = حجم واقعی بدون ضریب. مصرف ضریب = حجم اضافه‌ای که به‌خاطر ضریب حساب شده. مجموع مصرف = مصرف واقعی + مصرف ضریب (همان چیزی که از حجم کاربر کم می‌شود). روزها به وقت تهران حساب می‌شوند. کاربران متوقف در جمع حساب نمی‌شوند.</p>`;
+    <p class="hint">${d.category_only
+      ? 'این جدول ترافیک مشمول و حجم اضافهٔ ثبت‌شده در حساب کاربر را در بازهٔ انتخابی نشان می‌دهد.'
+      : 'مصرف واقعی = حجم بدون ضریب. مصرف ضریب = حجم اضافه. مجموع مصرف = مصرف واقعی + مصرف ضریب.'}
+    روزها به وقت تهران حساب می‌شوند.</p>`;
 }
 
 async function loadSettings(){
@@ -793,7 +903,7 @@ async function loadSettings(){
   $('paths').textContent = 'فایل زنده: ' + d.env_file + ' · کاربران: ' + d.user_count + ' نفر';
 }
 async function setMultiplierEnabled(enabled){
-  if (!confirm('اعمال این تغییر Xray را راه‌اندازی مجدد می‌کند و ممکن است اتصال کاربران موقتاً قطع شود. اجازه می‌دهید؟')) return;
+  if (!confirm('قوانین حسابداری برای همه تغییر می‌کنند. ادامه می‌دهید؟')) return;
   busy(true);
   $('toggle-mult').disabled = true;
   try {
@@ -812,7 +922,7 @@ async function saveSettings(kind){
   const multiplier = parseFloat($('mult').value);
   const domains = $('domains').value;
   busy(true);
-  flash(kind === 'domains' ? 'ذخیره دامنه و اعمال روی ایران…' : 'ذخیره ضریب…', 'warn');
+  flash(kind === 'domains' ? 'ذخیره دامنه و اعمال روی خروجی…' : 'ذخیره ضریب…', 'warn');
   try {
     const d = await api('api/settings', {multiplier, domains, apply_domains: kind === 'domains'});
     flash(d.message || 'ذخیره شد.', 'ok');
@@ -912,6 +1022,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+        if path == "/favicon.ico":
+            icon = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAALElEQVR4nGOw2PuDJMQwQBo4"
+                "FHU5FHWHngaIIlyIGhoGoactKNFActKgpgYAxAKz1EUbEyYAAAAASUVORK5CYII="
+            )
+            self._send(200, icon, "image/png")
+            return
         if path in PAGES:
             if not self._authed():
                 self._send(200, LOGIN_HTML.replace("ERR", "").encode("utf-8"), "text/html; charset=utf-8")
@@ -962,24 +1079,48 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             self._send(*json_bytes({"error": "auth"}, 401))
             return
-        if path == "/api/users/add":
-            self._add()
-            return
-        if path == "/api/users/remove":
-            self._remove()
-            return
-        if path == "/api/users/pause":
-            self._pause()
-            return
-        if path == "/api/export":
-            self._export()
-            return
-        if path == "/api/settings/enabled":
-            self._set_multiplier_enabled()
-            return
-        if path == "/api/settings":
-            self._save_settings()
-            return
+        with _export_lock:
+            if path == "/api/rates" and ACCOUNTING_DB and CONTROLLER_ENABLED:
+                try:
+                    data = self._read_json()
+                    ids = set(map(int, data["ids"]))
+                    if not ids or not ids.issubset(load_cli().current_ids()):
+                        raise ValueError
+                    rates = user_rates()
+                    for uid in ids:
+                        if data["rate"] is None:
+                            rates.pop(str(uid), None)
+                        else:
+                            rate = float(data["rate"])
+                            if not math.isfinite(rate) or not 1 <= rate <= 10:
+                                raise ValueError
+                            rates[str(uid)] = rate
+                    temp = RATES.with_suffix(".tmp")
+                    temp.write_text(json.dumps(rates))
+                    temp.chmod(0o600)
+                    temp.replace(RATES)
+                    self._ok({"message": "ضریب در اجرای بعدی کنترل‌کننده بررسی می‌شود."})
+                except (KeyError, ValueError, TypeError, OSError):
+                    self._fail("ثبت ضریب انجام نشد. کاربران و مقدار ۱ تا ۱۰ را بررسی کنید.")
+                return
+            if path == "/api/users/add":
+                self._add()
+                return
+            if path == "/api/users/remove":
+                self._remove()
+                return
+            if path == "/api/users/pause":
+                self._pause()
+                return
+            if path == "/api/export":
+                self._export()
+                return
+            if path == "/api/settings/enabled":
+                self._set_multiplier_enabled()
+                return
+            if path == "/api/settings":
+                self._save_settings()
+                return
         self._send(404, b"not found", "text/plain")
 
     def _login(self) -> None:
@@ -1018,7 +1159,7 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 )
                 return
-            last = run_export()
+            last = apply_membership(cli, lambda: cli.remove_id(uid))
             self._ok(
                 {
                     "ok": True,
@@ -1038,6 +1179,11 @@ class Handler(BaseHTTPRequestHandler):
             u = resolve_remove(str(data.get("username") or data.get("id") or ""))
             uid = int(u["id"])
             name = u.get("username") or str(uid)
+            was_paused = uid in cli.read_paused()
+            def restore():
+                cli.add_id(uid, name)
+                if was_paused:
+                    cli.set_paused(uid, True)
             if not cli.remove_id(uid):
                 self._ok(
                     {
@@ -1047,7 +1193,14 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 )
                 return
-            last = run_export()
+            last = apply_membership(cli, restore)
+            if RATES.exists():
+                rates = user_rates()
+                if rates.pop(str(uid), None) is not None:
+                    temp = RATES.with_suffix(".tmp")
+                    temp.write_text(json.dumps(rates))
+                    temp.chmod(0o600)
+                    temp.replace(RATES)
             self._ok(
                 {
                     "ok": True,
@@ -1080,7 +1233,7 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 )
                 return
-            last = run_export()
+            last = apply_membership(cli, lambda: cli.set_paused(uid, not paused))
             verb = "متوقف شد" if paused else "از سر گرفته شد"
             self._ok(
                 {
@@ -1109,7 +1262,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(enabled, bool):
             self._fail("وضعیت ضریب نامعتبر است.")
             return
-        if CONTROL_ONLY and enabled:
+        if CONTROL_ONLY and not CONTROLLER_ENABLED and enabled:
             self._fail("فعال‌سازی تا اتصال خروجی‌ها و ثبت مصرف در دسترس نیست.", 409)
             return
         if not _export_lock.acquire(blocking=False):
@@ -1121,8 +1274,8 @@ class Handler(BaseHTTPRequestHandler):
             if current.enabled != enabled:
                 save_env(current.multiplier, current.domains, enabled=enabled)
                 try:
-                    if not CONTROL_ONLY:
-                        cli.export_now()
+                    if not CONTROL_ONLY or CONTROLLER_ENABLED:
+                        apply_multiplier_policy(cli)
                 except Exception:
                     save_env(current.multiplier, current.domains, enabled=current.enabled)
                     raise
@@ -1142,20 +1295,26 @@ class Handler(BaseHTTPRequestHandler):
                 mult = float(data["multiplier"])
             else:
                 mult = cur.multiplier
-            if mult < 1.0 or mult > 10.0:
+            if not math.isfinite(mult) or not 1 <= mult <= 10:
                 self._fail("ضریب باید بین ۱ و ۱۰ باشد.")
                 return
             if "domains" in data and data["domains"] not in (None, ""):
                 domains = parse_domains(str(data["domains"]))
             else:
                 domains = list(cur.domains)
+            if not data.get("apply_domains"):
+                domains = list(cur.domains)
             save_env(mult, domains)
             apply_dom = bool(data.get("apply_domains"))
             msg = f"ذخیره شد. ضریب {mult:g}×، {len(domains)} دامنه."
-            if CONTROL_ONLY:
+            if CONTROL_ONLY and not CONTROLLER_ENABLED:
                 msg += " اعمال روی خروجی‌ها هنوز متصل نیست."
             elif apply_dom:
-                last = run_export()
+                try:
+                    last = run_export()
+                except Exception:
+                    save_env(cur.multiplier, list(cur.domains), enabled=cur.enabled)
+                    raise
                 msg += " " + last
             else:
                 msg += " ضریب از دور بعدی آمار اعمال می‌شود."
@@ -1186,7 +1345,8 @@ def main() -> None:
     if not _cfg.get("AUTH_HASH") or not _cfg.get("SESSION_SECRET"):
         raise SystemExit("missing AUTH_HASH or SESSION_SECRET in config")
     load_cli()
-    threading.Thread(target=_rollup_loop, daemon=True).start()
+    if not ACCOUNTING_DB:
+        threading.Thread(target=_rollup_loop, daemon=True).start()
     listen = _cfg.get("LISTEN") or "127.0.0.1:8788"
     host, _, port_s = listen.rpartition(":")
     httpd = ThreadingHTTPServer((host or "127.0.0.1", int(port_s)), Handler)

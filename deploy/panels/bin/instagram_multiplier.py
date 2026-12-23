@@ -230,7 +230,7 @@ def inject_into_core(cfg: dict, settings: Settings | None = None) -> int:
     obs = cfg.setdefault("outbounds", [])
     rules = cfg.setdefault("routing", {}).setdefault("rules", [])
     insert_at, _ca = _catch_all_rule(rules)
-    if _ca is None:
+    if _ca is None and str(src.get("protocol", "")).lower() != "freedom":
         # A config without a recognizable catch-all still needs CAT rules to
         # run before ordinary routing rules. Inserting at the front keeps the
         # user-specific match effective while preserving every existing rule.
@@ -305,6 +305,28 @@ def weighted_user_deltas(delta_map: dict[str, int], settings: Settings | None = 
         if weighted:
             out[uid] = weighted
     return out
+
+
+def weight_panel_node_usage(users, outbounds, settings: Settings):
+    """Weight one node's paired interval before PasarGuard aggregates users."""
+    selected = set(settings.user_ids) if settings.enabled else set()
+    category: dict[int, int] = {}
+    for outbound in outbounds:
+        tag = outbound.get("tag") or ""
+        if is_cat_tag(tag):
+            uid = int(tag[len(TAG_PREFIX):])
+            category[uid] = category.get(uid, 0) + sum(
+                max(0, int(outbound.get(direction) or 0)) for direction in ("up", "down")
+            )
+    result = []
+    for user in users:
+        uid, raw = int(user["uid"]), int(user["value"])
+        if uid in selected and raw > 0:
+            matched = min(raw, category.pop(uid, 0))
+            result.append({**user, "value": raw + ig_extra_bytes(matched, settings.multiplier)})
+        else:
+            result.append(user)
+    return result
 
 
 STATS_EXTRA_RE = re.compile(r"u(\d+)_raw=(\d+)_(?:cat|ig)=(\d+)_w=(\d+)")
