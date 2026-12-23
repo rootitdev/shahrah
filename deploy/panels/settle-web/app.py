@@ -3142,7 +3142,11 @@ body.ro .pay-box.on { display:block; }
 #pay-card-number { white-space:nowrap; font-weight:700 }
 body.overview #page-admin>.pad>:not(#overview),
 body.overview #page-admin>header .actions,
-body.ro #nav-monthly,body.ro #nav-waives,
+body.ro #nav-waives,
+body.user-list #page-admin>.pad>:not(#user-panel),
+body.own-finance #user-panel,
+body.plans #page-shop>.pad>section:not(.plan-panel),
+body.ro:not(.plans) #page-shop .plan-panel,
 #overview[hidden],#finance-links[hidden],#nav-team[hidden],#nav-detail[hidden],#network-box[hidden],#kpi[hidden]{display:none!important}
 #overview{max-width:1060px;margin:auto}
 .overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px}
@@ -3151,13 +3155,14 @@ body.ro #nav-monthly,body.ro #nav-waives,
 .overview-grid span,.rules p{color:#b4c6df;font-size:14px}
 .overview-grid b{display:block;font-size:clamp(20px,3vw,26px);margin-top:8px;overflow-wrap:anywhere}
 .rules{margin:18px 0}
-.rules summary{font-weight:bold;cursor:pointer}
+.rules h2{margin:0;font-size:17px}
 .rules section{border-top:1px solid #293d59;padding-top:16px;margin-top:16px}
 .rules p{margin:6px 0;line-height:2}
 .rules progress{display:block;width:100%;height:9px;accent-color:#36d4bd;margin:14px 0}
 .rules .warning{color:#ffbd88}
 .account-link,#finance-links a{display:inline-block;padding:11px 16px;border-radius:12px;background:#16334a;color:#a6f6ec;text-decoration:none}
-#finance-links{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+#finance-links{margin-bottom:16px}
+#finance-links a,.waive-btn{display:block;width:100%;box-sizing:border-box;text-align:center}
 @media(max-width:500px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.overview-grid article:first-child{grid-column:1/-1}.overview-grid article,.rules{padding:14px}.overview-grid b{font-size:18px}.overview-grid article:first-child b{font-size:24px}}
 #pay-card-copy { color:inherit; font-weight:700; cursor:pointer; }
 .ok-box { display:none; background:#0f2a22; border:1px solid var(--pay-line); color:#a7f3d0; border-radius:14px; padding:14px 16px; margin-bottom:8px; line-height:1.8; font-size:14px; }
@@ -3320,7 +3325,9 @@ body.ro #nav-monthly,body.ro #nav-waives,
   <a class="mi" id="nav-team" href="./?view=team" hidden>زیرمجموعه‌ها</a>
   <a class="mi op-only" href="limits">تسویه و اعتبار مدیران</a>
   <a class="mi op-only" href="audit">دفتر موازی و مغایرت‌ها</a>
+  <a class="mi ro-only" id="nav-users" href="./?view=users">لیست کاربران</a>
   <a class="mi" id="nav-monthly" href="monthly">فروش ماهانه</a>
+  <a class="mi ro-only" id="nav-plans" href="shop?view=plans">پلن‌های فروش</a>
   <a class="mi" id="nav-shop" href="shop">فروش به مشتری</a>
   <a class="mi op-only" id="nav-costs" href="costs">هزینه و سود</a>
   <a class="mi" id="nav-waives" href="waives">حذف بدون هزینه</a>
@@ -3382,13 +3389,13 @@ body.ro #nav-monthly,body.ro #nav-waives,
 <div class="pad">
   <section id="overview" hidden>
     <div class="overview-grid" id="metrics"></div>
-    <details class="rules" open>
-      <summary>شرایط فروش و تسویه</summary>
+    <section class="rules">
+      <h2>شرایط فروش و تسویه</h2>
       <div id="rule-content"></div>
-    </details>
+    </section>
     <a class="account-link" href="./?view=finance">مشاهدهٔ حساب و اطلاعات واریز ←</a>
   </section>
-  <div id="finance-links" hidden><a href="monthly">فروش ماهانه</a><a href="waives">حذف بدون هزینه</a></div>
+  <div id="finance-links" hidden><a href="waives">حذف بدون هزینه</a></div>
   <section class="rank-card" id="rank-card" aria-label="سلسله‌مراتب نمایندگی">
     <div class="rank-eyebrow">سلسله‌مراتب نمایندگی</div>
     <div class="rank-tree" id="rank-tree"></div>
@@ -3411,14 +3418,12 @@ body.ro #nav-monthly,body.ro #nav-waives,
   <div class="ok-box" id="ok-box"></div>
   <div class="kpi" id="kpi"></div>
   <section class="card net-card" id="network-box" hidden>
-    <details id="network-toggle">
-    <summary style="cursor:pointer;font-weight:bold;padding:10px 0">ریز حساب</summary>
+    <h2>ریز حساب</h2>
     <div id="own-summary" class="kpi"></div>
     <div class="kpi" id="network-kpi" style="margin-top:10px"></div>
     <div id="network-members" style="margin-top:12px"></div>
-    </details>
   </section>
-  <section class="card">
+  <section class="card" id="user-panel">
     <div id="banner"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
       <h2 style="margin:0">کاربران این دوره</h2>
@@ -3598,7 +3603,7 @@ body.ro #nav-monthly,body.ro #nav-waives,
       <button class="btn" id="shop-card-save" type="button">ذخیره کارت و برند</button>
     </div>
   </section>
-  <section class="card">
+  <section class="card plan-panel">
     <h2>افزودن پلن</h2>
     <div class="shop-row shop-row-plan">
       <label class="hint shop-plan-title">عنوان<input id="shop-title" placeholder="۵۰ گیگ ماهانه"></label>
@@ -3616,7 +3621,7 @@ body.ro #nav-monthly,body.ro #nav-waives,
     </div>
     <p class="hint" style="margin-top:8px">مدت اکانت بعد از شارژ: روز و/یا ساعت (حداقل ۱ ساعت). مثال ۱۰ ساعته: روز=۰، ساعت=۱۰.</p>
   </section>
-  <section class="card"><h2>پلن‌های فعال</h2><div id="shop-plans"></div></section>
+  <section class="card plan-panel"><h2>پلن‌های فعال</h2><div id="shop-plans"></div></section>
 </div>
 </div>
 
@@ -4136,8 +4141,6 @@ function renderAdmin(d, hist){
   if (nbox) {
     if (isParentView) {
       nbox.hidden=false;
-      const toggle=$('network-toggle');
-      if(!toggle.dataset.ready){toggle.open=true;toggle.dataset.ready='1';}
       const wp = net.wholesale_price ? (Number(net.wholesale_price).toLocaleString('fa-IR') + '/گیگ') : '';
       $('network-kpi').innerHTML = [
         ['فروش شبکه این دوره (عمده)', net.toman_h, ''],
@@ -4197,22 +4200,19 @@ function renderAdmin(d, hist){
     const rule=(title,desc,warn=false)=>parts.push('<section><b class="'+(warn?'warning':'')+'">'+title+'</b><p>'+desc+'</p></section>');
     if(p.reason) rule('فروش جدید متوقف است',esc(p.reason)+' · '+(p.reason.includes('شبکه')?'برای رفع محدودیت با مدیر ارشد تماس بگیرید.':'پس از رفع همهٔ محدودیت‌ها فروش خودکار آزاد می‌شود.'),true);
     if(p.monthly){
-      const left=p.grace-p.day;
-      const deadline=p.grace?'تا پایان روز '+num(p.grace)+' هر ماه شمسی':'پیش از شروع ماه شمسی بعد';
-      const status=!p.due?'بدهی معوق ندارید':p.overdue?'مهلت تسویه تمام شده':left===0?'امروز آخرین روز تسویه است':num(left)+' روز تا پایان مهلت تسویه';
-      rule('تسویهٔ ماهانه · '+status,'ماندهٔ دوره‌های قبل '+money(p.due)+' است. '+deadline+' بدهی ماه قبل را تسویه کنید تا فروش متوقف نشود.',p.due>0 && (p.overdue||left<=1));
+      rule('تسویهٔ ماهانه','ماندهٔ دوره‌های قبل '+money(p.due)+' است.<br>تاریخ تسویهٔ مالی یکم هر ماه است.',p.overdue);
     }else rule('تسویهٔ ماهانه','برای حساب شما مهلت اجباری ماهانه تعیین نشده است.');
     if(p.credit){
       const ratio=Math.min(100,Math.max(0,100*p.amount/p.ceiling));
       rule('سقف اعتبار'+(net?' شبکه':'')+' · '+money(p.ceiling),
         'اعتبار باقی‌مانده '+money(Math.max(0,p.ceiling-p.amount))+
         '<progress aria-label="درصد مصرف اعتبار" max="100" value="'+ratio+'"></progress>'+
-        'با رسیدن بدهی به سقف اعتبار، فروش '+(net?'شما و زیرمجموعه‌هایتان ':'')+'تا کاهش بدهی به زیر سقف متوقف می‌شود.',ratio>=80);
+        'با رسیدن بدهی به سقف اعتبار، فروش '+(net?'شما و زیرمجموعه‌هایتان':'شما')+' مسدود می‌شود.',ratio>=80);
     }else rule('سقف اعتبار','برای حساب شما سقف بدهی تعیین نشده است.');
     $('rule-content').innerHTML=parts.join('');
     return;
   }
-  if(readOnly && Number(adminId)===meAdminId) $('admin-title').textContent='حسابداری';
+  if(readOnly && Number(adminId)===meAdminId) $('admin-title').textContent=document.body.classList.contains('user-list')?'لیست کاربران':'حسابداری';
   if(!readOnly && policy){
     if(policy.monthly) banners.push('<p>تسویهٔ ماهانه · بدهی دوره‌های قبل '+Number(policy.due).toLocaleString('fa-IR')+' تومان · مهلت '+Number(policy.grace).toLocaleString('fa-IR')+' روز از شروع ماه</p>');
     if(policy.credit) banners.push('<p>سقف اعتبار '+Number(policy.ceiling).toLocaleString('fa-IR')+' تومان</p>');
@@ -4220,7 +4220,7 @@ function renderAdmin(d, hist){
   if(policy && policy.reason) banners.push('<p>فروش جدید متوقف است · '+esc(policy.reason)+'</p>');
   $('banner').innerHTML = banners.join('');
   const only = $('only-delta') && $('only-delta').checked;
-  const shown = only ? (d.users || []).filter(billable) : (d.users || []);
+  const shown = document.body.classList.contains('own-finance') ? [] : only ? (d.users || []).filter(billable) : (d.users || []);
   if (!d.users.length){ $('utable').innerHTML = '<div class="empty">کاربری زیر این ادمین نیست.</div>'; }
   else if (!shown.length){ $('utable').innerHTML = '<div class="empty">' + (settledClean && ownClean ? 'در این دوره مورد تسویه‌نشده‌ای نیست.' : 'در این دوره یوزر جدید یا شارژ مجددی نیست.') + '</div>'; }
   else {
@@ -4262,10 +4262,10 @@ async function requestWaive(uid, name){
   } catch (e) { flash(e.message, 'err'); }
 }
 async function loadAdmin(){
-  const [d, h] = await Promise.all([api('api/admin?id='+adminId), document.body.classList.contains('overview') ? null : api('api/history?id='+adminId)]);
+  const [d, h] = await Promise.all([api('api/admin?id='+adminId), document.body.matches('.overview,.user-list') ? null : api('api/history?id='+adminId)]);
   if (!d) return;
   renderAdmin(d, h);
-  if(document.body.classList.contains('overview')) return;
+  if(document.body.matches('.overview,.own-finance')) return;
   const dl = $('ms-users');
   if (dl) dl.innerHTML = (d.users||[]).filter(u => !u.deleted).map(u => `<option value="${esc(u.username)}">`).join('');
 }
@@ -4319,10 +4319,20 @@ async function boot(){
       page=team?'home':'admin';
       if(own) adminId=String(meAdminId);
     }
-    const overview=page==='admin' && own && !params.has('id') && !['detail','finance'].includes(params.get('view'));
+    const overview=page==='admin' && own && !params.has('id') && !['detail','finance','users'].includes(params.get('view'));
     document.body.classList.toggle('overview',overview);
     $('overview').hidden=!overview;
-    $('finance-links').hidden=page!=='admin'||overview||!own;
+    const users=page==='admin' && own && params.get('view')==='users';
+    const finance=page==='admin' && own && !overview && !users;
+    const plans=page==='shop' && params.get('view')==='plans';
+    document.body.classList.toggle('user-list',users);
+    document.body.classList.toggle('own-finance',finance);
+    document.body.classList.toggle('plans',plans);
+    $('finance-links').hidden=!finance;
+    if(users){
+      $('only-delta').checked=false;
+      document.querySelector('#user-panel h2').textContent='همهٔ کاربران';
+    }
     $('nav-home').textContent='داشبورد';
     $('nav-detail').hidden=false;
     $('nav-detail').href='./?view=finance';
@@ -4331,13 +4341,15 @@ async function boot(){
     $('home-title').textContent='زیرمجموعه‌ها';
     $('home-sub').textContent='فروش و بدهی هر مدیر را ببینید.';
     const heading=document.querySelector('#page-shop h1');
-    if(heading) heading.textContent='تنظیمات فروش به مشتری';
+    if(heading) heading.textContent=plans?'پلن‌های فروش':'تنظیمات فروش به مشتری';
+    document.querySelector('#page-shop header .sub').textContent=plans?'بسته‌های قابل خرید در صفحهٔ فروش را مدیریت کنید.':'اطلاعات واریز، تأیید پرداخت و ظاهر صفحهٔ فروش را مدیریت کنید.';
   }
   showPage();
   if(readOnly){
-    const active=page==='shop'?'shop':document.body.classList.contains('overview')?'home':
+    const active=page==='monthly'?'monthly':document.body.classList.contains('plans')?'plans':
+      document.body.classList.contains('user-list')?'users':page==='shop'?'shop':document.body.classList.contains('overview')?'home':
       page==='home'||(page==='admin' && Number(adminId)!==meAdminId)?'team':'detail';
-    for(const key of ['shop','home','team','detail']) $('nav-'+key).classList.toggle('active',active===key);
+    for(const key of ['shop','home','team','detail','plans','users','monthly']) $('nav-'+key).classList.toggle('active',active===key);
   }
   if (page === 'home') loadHome();
   if (page === 'admin') loadAdmin();
