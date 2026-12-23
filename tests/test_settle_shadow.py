@@ -202,6 +202,32 @@ def test_jalali_grace_credit_and_recovery(shop):
     db.close()
 
 
+def test_release_preserves_external_edits(shop):
+    import copy
+    c = shop.controls
+    db = shop.db()
+    admins = {6: dict(id=6, created_at="a", role_id=10)}
+    live = dict(users=dict(create=True, update=dict(scope=1), delete=True, set_owner=None),
+                groups=dict(update=True))
+
+    def request(method, path, body=None):
+        assert path == "/api/admin-role/10"
+        if method == "PUT":
+            live.update(body["permissions"])
+        return dict(permissions=copy.deepcopy(live))
+
+    c.change_role(db, admins, 6, True, request)
+    live["groups"]["update"] = False
+    live["users"]["delete"] = False
+    live["users"]["set_owner"] = True
+    c.change_role(db, admins, 6, True, request)
+    live["users"]["update"] = dict(scope=2)
+    c.change_role(db, admins, 6, False, request)
+    assert live == dict(users=dict(create=True, update=dict(scope=2), delete=False, set_owner=True),
+                        groups=dict(update=False))
+    assert not db.execute("SELECT 1 FROM sale_role_lock WHERE aid=6").fetchone()
+
+
 def test_guard_changes_only_sales_permissions_and_restores(shop):
     import copy
     c=shop.controls

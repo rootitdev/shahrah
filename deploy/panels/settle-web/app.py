@@ -3140,9 +3140,25 @@ body.ro .pay-box.on { display:block; }
 #pay-hint strong { color:#ff8282; font-size:1.28em; font-weight:900 }
 #pay-card { margin:12px auto 0; border-top:1px solid #347260; padding-top:12px; font-size:clamp(13px,3.8vw,16px) }
 #pay-card-number { white-space:nowrap; font-weight:700 }
-body.breakdown #page-admin>.pad>:not(#network-box),
-body.breakdown #page-admin>header .actions { display:none!important }
-#nav-detail[hidden],#network-box[hidden],#kpi[hidden] {display:none!important}
+body.overview #page-admin>.pad>:not(#overview),
+body.overview #page-admin>header .actions,
+body.ro #nav-monthly,body.ro #nav-waives,
+#overview[hidden],#finance-links[hidden],#nav-team[hidden],#nav-detail[hidden],#network-box[hidden],#kpi[hidden]{display:none!important}
+#overview{max-width:1060px;margin:auto}
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px}
+.overview-grid article,.rules{padding:20px;border:1px solid #293d59;border-radius:18px;background:#111e31;line-height:1.9}
+.overview-grid article:first-child{background:linear-gradient(125deg,#113936,#112333);border-color:#23635d}
+.overview-grid span,.rules p{color:#b4c6df;font-size:14px}
+.overview-grid b{display:block;font-size:clamp(20px,3vw,26px);margin-top:8px;overflow-wrap:anywhere}
+.rules{margin:18px 0}
+.rules summary{font-weight:bold;cursor:pointer}
+.rules section{border-top:1px solid #293d59;padding-top:16px;margin-top:16px}
+.rules p{margin:6px 0;line-height:2}
+.rules progress{display:block;width:100%;height:9px;accent-color:#36d4bd;margin:14px 0}
+.rules .warning{color:#ffbd88}
+.account-link,#finance-links a{display:inline-block;padding:11px 16px;border-radius:12px;background:#16334a;color:#a6f6ec;text-decoration:none}
+#finance-links{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+@media(max-width:500px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.overview-grid article:first-child{grid-column:1/-1}.overview-grid article,.rules{padding:14px}.overview-grid b{font-size:18px}.overview-grid article:first-child b{font-size:24px}}
 #pay-card-copy { color:inherit; font-weight:700; cursor:pointer; }
 .ok-box { display:none; background:#0f2a22; border:1px solid var(--pay-line); color:#a7f3d0; border-radius:14px; padding:14px 16px; margin-bottom:8px; line-height:1.8; font-size:14px; }
 .ok-box.on { display:block; }
@@ -3299,8 +3315,9 @@ body.breakdown #page-admin>header .actions { display:none!important }
     <span class="brand-sub" id="side-brand-sub">تسویه فروش</span>
     <div class="rank-mini" id="side-brand-rank"></div>
   </div>
-  <a class="mi" id="nav-detail" hidden>ریز حساب</a>
   <a class="mi" id="nav-home" href=".">ادمین‌ها</a>
+  <a class="mi" id="nav-detail" hidden>حسابداری</a>
+  <a class="mi" id="nav-team" href="./?view=team" hidden>زیرمجموعه‌ها</a>
   <a class="mi op-only" href="limits">تسویه و اعتبار مدیران</a>
   <a class="mi op-only" href="audit">دفتر موازی و مغایرت‌ها</a>
   <a class="mi" id="nav-monthly" href="monthly">فروش ماهانه</a>
@@ -3354,7 +3371,7 @@ body.breakdown #page-admin>header .actions { display:none!important }
     <label class="hint op-only">دریافتی (تومان) <input id="paid" type="number" min="0" step="1000" style="width:130px" title="اگر کمتر از مجموع بدهی بزنید، مانده بدهی می‌ماند"></label>
     <button class="btn op-only" id="charge" type="button">ثبت تسویه</button>
     <a class="ghost op-only" href="." style="text-decoration:none;display:inline-block;padding:9px 12px">بازگشت</a>
-    <a class="ghost ro-only" id="back-network" href="." style="text-decoration:none;display:none;padding:9px 12px">بازگشت</a>
+    <a class="ghost ro-only" id="back-network" href="./?view=team" style="text-decoration:none;display:none;padding:9px 12px">بازگشت</a>
     <form class="logout-form" method="post" action="logout">
       <button class="icon-btn logout-btn" type="submit" title="خروج" aria-label="خروج">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/><path d="M14 16l4-4-4-4"/><path d="M18 12H9"/></svg>
@@ -3363,6 +3380,15 @@ body.breakdown #page-admin>header .actions { display:none!important }
   </div>
 </header>
 <div class="pad">
+  <section id="overview" hidden>
+    <div class="overview-grid" id="metrics"></div>
+    <details class="rules" open>
+      <summary>شرایط فروش و تسویه</summary>
+      <div id="rule-content"></div>
+    </details>
+    <a class="account-link" href="./?view=finance">مشاهدهٔ حساب و اطلاعات واریز ←</a>
+  </section>
+  <div id="finance-links" hidden><a href="monthly">فروش ماهانه</a><a href="waives">حذف بدون هزینه</a></div>
   <section class="rank-card" id="rank-card" aria-label="سلسله‌مراتب نمایندگی">
     <div class="rank-eyebrow">سلسله‌مراتب نمایندگی</div>
     <div class="rank-tree" id="rank-tree"></div>
@@ -3899,7 +3925,7 @@ function adminRowHtml(a, opts){
   let pills = '';
   if (hasKids) pills += ' <span class="pill agency">مدیر ارشد</span>';
   if (isChild) pills += ' <span class="pill child">مدیر</span>';
-  // در لیست فقط حجم این دوره؛ مبلغ در پروفایل هر مدیر دیده می‌شود
+  if(readOnly && isParentUser) subBits.push('بدهی '+Number(a.total||0).toLocaleString('fa-IR')+' تومان');
   return `<a class="item" href="?id=${a.id}">
     <div><b>${esc(a.username)}</b>${pills}<div class="mut">${subBits.map(esc).join(' · ')}</div></div>
     <div class="item-side"><span class="mut">${esc(a.delta_h)} این دوره</span></div>
@@ -3925,6 +3951,7 @@ async function loadHome(){
   const d = await api('api/admins');
   if (!d) return;
   window._parentChoices = d.parent_choices || [];
+  if(readOnly && isParentUser) d.admins=d.admins.flatMap(a=>Number(a.id??a.admin_id)===meAdminId?(a.children||[]):[a]);
   if (!d.admins.length){ box.innerHTML = '<div class="empty">ادمینی در پنل نیست.</div>'; return; }
   const parts = [];
   for (const a of d.admins) {
@@ -4000,7 +4027,7 @@ function renderRankCard(d){
 }
 function renderAdmin(d, hist){
   lastAdmin = d; lastHist = hist;
-  const net = d.network || null;
+  const net = d.is_parent ? d.network : null;
   const dueTotal = net ? Number(net.total) : Number(d.total);
   const isParentView = !!(d.is_parent && net);
   const titlePrefix = readOnly
@@ -4108,19 +4135,9 @@ function renderAdmin(d, hist){
   const nbox = $('network-box');
   if (nbox) {
     if (isParentView) {
-      const detail=params.get('view')==='detail';
-      const nav=$('nav-detail');
-      nav.hidden=false;
-      nav.href='?id='+d.admin_id+'&view=detail';
-      nav.classList.toggle('active',detail);
-      nbox.hidden=!detail;
-      document.body.classList.toggle('breakdown',detail);
-      if(detail){
-        $('admin-title').textContent='ریز حساب';
-        $('nav-home').classList.remove('active');
-        const toggle=$('network-toggle');
-        if(!toggle.dataset.ready){toggle.open=true;toggle.dataset.ready='1';}
-      }
+      nbox.hidden=false;
+      const toggle=$('network-toggle');
+      if(!toggle.dataset.ready){toggle.open=true;toggle.dataset.ready='1';}
       const wp = net.wholesale_price ? (Number(net.wholesale_price).toLocaleString('fa-IR') + '/گیگ') : '';
       $('network-kpi').innerHTML = [
         ['فروش شبکه این دوره (عمده)', net.toman_h, ''],
@@ -4164,11 +4181,43 @@ function renderAdmin(d, hist){
     banners.push('<p class="hint">برای ثبت خودکار دقیقاً <b>' + esc(d.pay_rial_h) + '</b> کارت‌به‌کارت کنید.</p>');
   }
   const policy=d.sale_control;
-  if(policy){
-    if(policy.monthly) banners.push('<p>مانده ماه گذشته '+esc(Number(policy.due).toLocaleString('fa-IR'))+' تومان · مهلت '+esc(String(policy.grace))+' روز از آغاز ماه</p>');
-    if(policy.credit) banners.push('<p>'+(policy.amount>=policy.ceiling*0.8?'هشدار اعتبار · ':'')+'سقف اعتبار '+esc(Number(policy.ceiling).toLocaleString('fa-IR'))+' تومان</p>');
-    if(policy.reason) banners.push('<p>محدودیت فروش جدید · '+esc(policy.reason)+'</p>');
+  if(readOnly && document.body.classList.contains('overview')){
+    $('admin-title').textContent='داشبورد';
+    $('admin-sub').textContent=adminLabel(d);
+    const num=value=>Number(value||0).toLocaleString('fa-IR');
+    const money=value=>num(value)+' تومان';
+    const p=policy||{};
+    const metrics=[
+      [net?'مجموع بدهی شبکه':'مجموع بدهی',money(dueTotal)],
+      ['کاربران من',num(d.live_count)],
+      [net?'مدیران زیرمجموعه':'فروش این دوره',net?num((d.child_ids||[]).length):money(d.toman)]
+    ];
+    $('metrics').innerHTML=metrics.map(([label,value])=>'<article><span>'+label+'</span><b>'+value+'</b></article>').join('');
+    const parts=[];
+    const rule=(title,desc,warn=false)=>parts.push('<section><b class="'+(warn?'warning':'')+'">'+title+'</b><p>'+desc+'</p></section>');
+    if(p.reason) rule('فروش جدید متوقف است',esc(p.reason)+' · '+(p.reason.includes('شبکه')?'برای رفع محدودیت با مدیر ارشد تماس بگیرید.':'پس از رفع همهٔ محدودیت‌ها فروش خودکار آزاد می‌شود.'),true);
+    if(p.monthly){
+      const left=p.grace-p.day;
+      const deadline=p.grace?'تا پایان روز '+num(p.grace)+' هر ماه شمسی':'پیش از شروع ماه شمسی بعد';
+      const status=!p.due?'بدهی معوق ندارید':p.overdue?'مهلت تسویه تمام شده':left===0?'امروز آخرین روز تسویه است':num(left)+' روز تا پایان مهلت تسویه';
+      rule('تسویهٔ ماهانه · '+status,'ماندهٔ دوره‌های قبل '+money(p.due)+' است. '+deadline+' بدهی ماه قبل را تسویه کنید تا فروش متوقف نشود.',p.due>0 && (p.overdue||left<=1));
+    }else rule('تسویهٔ ماهانه','برای حساب شما مهلت اجباری ماهانه تعیین نشده است.');
+    if(p.credit){
+      const ratio=Math.min(100,Math.max(0,100*p.amount/p.ceiling));
+      rule('سقف اعتبار'+(net?' شبکه':'')+' · '+money(p.ceiling),
+        'اعتبار باقی‌مانده '+money(Math.max(0,p.ceiling-p.amount))+
+        '<progress aria-label="درصد مصرف اعتبار" max="100" value="'+ratio+'"></progress>'+
+        'با رسیدن بدهی به سقف اعتبار، فروش '+(net?'شما و زیرمجموعه‌هایتان ':'')+'تا کاهش بدهی به زیر سقف متوقف می‌شود.',ratio>=80);
+    }else rule('سقف اعتبار','برای حساب شما سقف بدهی تعیین نشده است.');
+    $('rule-content').innerHTML=parts.join('');
+    return;
   }
+  if(readOnly && Number(adminId)===meAdminId) $('admin-title').textContent='حسابداری';
+  if(!readOnly && policy){
+    if(policy.monthly) banners.push('<p>تسویهٔ ماهانه · بدهی دوره‌های قبل '+Number(policy.due).toLocaleString('fa-IR')+' تومان · مهلت '+Number(policy.grace).toLocaleString('fa-IR')+' روز از شروع ماه</p>');
+    if(policy.credit) banners.push('<p>سقف اعتبار '+Number(policy.ceiling).toLocaleString('fa-IR')+' تومان</p>');
+  }
+  if(policy && policy.reason) banners.push('<p>فروش جدید متوقف است · '+esc(policy.reason)+'</p>');
   $('banner').innerHTML = banners.join('');
   const only = $('only-delta') && $('only-delta').checked;
   const shown = only ? (d.users || []).filter(billable) : (d.users || []);
@@ -4213,9 +4262,10 @@ async function requestWaive(uid, name){
   } catch (e) { flash(e.message, 'err'); }
 }
 async function loadAdmin(){
-  const [d, h] = await Promise.all([api('api/admin?id='+adminId), api('api/history?id='+adminId)]);
+  const [d, h] = await Promise.all([api('api/admin?id='+adminId), document.body.classList.contains('overview') ? null : api('api/history?id='+adminId)]);
   if (!d) return;
   renderAdmin(d, h);
+  if(document.body.classList.contains('overview')) return;
   const dl = $('ms-users');
   if (dl) dl.innerHTML = (d.users||[]).filter(u => !u.deleted).map(u => `<option value="${esc(u.username)}">`).join('');
 }
@@ -4263,32 +4313,32 @@ async function boot(){
   if (readOnly) {
     // Remove operator-only nodes from DOM (not just CSS hide) so Inspect also clean is.
     document.querySelectorAll('.op-only').forEach(el => el.remove());
-    if (isParentUser) {
-      $('nav-detail').href='?id='+meAdminId+'&view=detail';
-      $('nav-detail').hidden=false;
-      $('nav-home').textContent = 'شبکه من';
-      $('nav-home').href = '.';
-      if ($('home-title')) $('home-title').textContent = 'مدیران من';
-      if ($('home-sub')) $('home-sub').textContent = 'فروش و بدهی هر مدیر را ببینید.';
-      if (page === 'settings' || page === 'costs' || page === 'docs') page = 'home';
-      if (page === 'admin' && !adminId) {
-        page = 'home';
-      }
-      if (page === 'admin' && adminId && Number(adminId) !== meAdminId) {
-        // اجازهٔ مشاهدهٔ زیرمجموعه در can_view سمت سرور چک می‌شود
-      } else if (page === 'admin' && !params.get('id')) {
-        adminId = String(me.admin_id);
-      }
-    } else {
-      if (page === 'home' || page === 'settings' || page === 'costs' || page === 'docs') page = 'admin';
-      adminId = String(me.admin_id);
-      $('nav-home').textContent = 'حساب من';
-      $('nav-home').href = '.';
+    const team=isParentUser && params.get('view')==='team';
+    const own=!isParentUser || !adminId || Number(adminId)===meAdminId;
+    if(!['monthly','waives','shop'].includes(page)){
+      page=team?'home':'admin';
+      if(own) adminId=String(meAdminId);
     }
-  } else if (page === 'settings') {
-    // keep
+    const overview=page==='admin' && own && !params.has('id') && !['detail','finance'].includes(params.get('view'));
+    document.body.classList.toggle('overview',overview);
+    $('overview').hidden=!overview;
+    $('finance-links').hidden=page!=='admin'||overview||!own;
+    $('nav-home').textContent='داشبورد';
+    $('nav-detail').hidden=false;
+    $('nav-detail').href='./?view=finance';
+    $('nav-team').hidden=!isParentUser;
+    $('nav-shop').textContent='تنظیمات';
+    $('home-title').textContent='زیرمجموعه‌ها';
+    $('home-sub').textContent='فروش و بدهی هر مدیر را ببینید.';
+    const heading=document.querySelector('#page-shop h1');
+    if(heading) heading.textContent='تنظیمات فروش به مشتری';
   }
   showPage();
+  if(readOnly){
+    const active=page==='shop'?'shop':document.body.classList.contains('overview')?'home':
+      page==='home'||(page==='admin' && Number(adminId)!==meAdminId)?'team':'detail';
+    for(const key of ['shop','home','team','detail']) $('nav-'+key).classList.toggle('active',active===key);
+  }
   if (page === 'home') loadHome();
   if (page === 'admin') loadAdmin();
   if (page === 'settings') loadSettings();
@@ -5163,7 +5213,7 @@ class Handler(BaseHTTPRequestHandler):
                             pol = controls.evaluate(conn,controls.owners(PG_PATH),DEFAULT_PRICE,time.time()).get(aid)
                         if pol and (pol["monthly"] or pol["credit"] or pol["reason"]):
                             result["sale_control"] = {k:pol[k] for k in (
-                                "monthly","credit","grace","ceiling","due","amount","reason","month")}
+                                "monthly","credit","grace","ceiling","due","amount","reason","month","day","overdue")}
                     if not is_op and aid == int(sess["admin_id"]) and not result.get("is_child"):
                         card = (sms_settings().get("sms_account") or "").strip()
                         if re.fullmatch(r"\d{16}", card):

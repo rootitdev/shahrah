@@ -148,7 +148,7 @@ def evaluate(db, admins, default_price, now, record=False):
         if p["credit"] and amount >= p["ceiling"]:
             reasons.append("سقف اعتبار")
         result[aid] = dict(p,aid=aid,name=admin["username"],amount=amount,due=due,
-                           month=month,previous=[list(r)[:2] for r in snapshots],
+                           month=month,day=day,overdue=overdue,previous=[list(r)[:2] for r in snapshots],
                            reason=" · ".join(reasons), parent=parents.get(aid), mismatch=mismatch)
     for item in result.values():
         parent = result.get(item["parent"])
@@ -179,6 +179,26 @@ def guard(db, aid, plan, default_price, panel):
                 raise ValueError("اعتبار فروشنده برای این سفارش کافی نیست.")
 
 
+SALE_ACTIONS = ("create", "update", "reset_usage", "activate_next_plan", "set_owner")
+
+
+def merge_lock(current, original, restricted, block):
+    # Only own the entries that actually changed at lock time.
+    desired = json.loads(json.dumps(current))
+    for action in SALE_ACTIONS:
+        before = original["users"].get(action)
+        after = restricted["users"].get(action)
+        if not before or after is not None or action not in restricted["users"]:
+            continue
+        users = desired.get("users") or {}
+        if action not in users or users[action] not in (before, after):
+            if block:
+                raise ValueError("مجوز فروش تغییر کرده است")
+            continue  # Preserve an explicit override, including a narrower scope.
+        users[action] = after if block else before
+    return desired
+
+
 def change_role(db, admins, aid, block, request):
     saved = db.execute("SELECT * FROM sale_role_lock WHERE aid=?",(aid,)).fetchone()
     if not block and not saved:
@@ -196,7 +216,7 @@ def change_role(db, admins, aid, block, request):
         desired = json.loads(original)
         if not desired.get("users"):
             return
-        for action in ("create","update","reset_usage","activate_next_plan","set_owner"):
+        for action in SALE_ACTIONS:
             if desired["users"].get(action):
                 desired["users"][action] = None
         if desired == current:
@@ -206,10 +226,10 @@ def change_role(db, admins, aid, block, request):
     else:
         original = saved["saved"]
         restricted = json.loads(saved["applied"])
-        if current not in (restricted,json.loads(original)):
-            raise ValueError("مجوزهای نقش خارج از سامانه تغییر کرده")
-        desired = restricted if block else json.loads(original)
+        desired = merge_lock(current, json.loads(original), restricted, block)
     if current != desired:
+        if request("GET", endpoint)["permissions"] != current:
+            raise ValueError("مجوزها هم‌زمان تغییر کردند")
         confirmed = request("PUT",endpoint,{"permissions":desired})
         if confirmed.get("permissions") != desired:
             raise ValueError("پاسارگارد تغییر مجوزها را تأیید نکرد")
