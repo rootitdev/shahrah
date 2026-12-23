@@ -3133,7 +3133,16 @@ body.ro .pay-box.on { display:block; }
 .pay-box .amt { font-size:18px; font-weight:800; margin:0; letter-spacing:-0.02em; color:#ecfdf5; overflow-wrap:anywhere; }
 .pay-box .amt-rial { display:inline !important; font-size:14px; font-weight:600; margin:0; color:#a7f3d0; line-height:1.3; opacity:.9; overflow-wrap:anywhere; }
 .pay-box .hint { margin-top:6px; color:#86efac; font-size:11px; line-height:1.5; }
-#pay-card { margin-bottom:12px; }
+#pay-box { text-align:center; padding:18px 12px; margin-bottom:16px }
+#pay-box .pay-amts { justify-content:center }
+#pay-box .amt-rial { font-size:clamp(22px,5vw,29px); color:#ecfff8; font-weight:800 }
+#pay-box .hint { font-size:13px; line-height:2 }
+#pay-hint strong { color:#ff8282; font-size:1.28em; font-weight:900 }
+#pay-card { margin:12px auto 0; border-top:1px solid #347260; padding-top:12px; font-size:clamp(13px,3.8vw,16px) }
+#pay-card-number { white-space:nowrap; font-weight:700 }
+body.breakdown #page-admin>.pad>:not(#network-box),
+body.breakdown #page-admin>header .actions { display:none!important }
+#nav-detail[hidden],#network-box[hidden],#kpi[hidden] {display:none!important}
 #pay-card-copy { color:inherit; font-weight:700; cursor:pointer; }
 .ok-box { display:none; background:#0f2a22; border:1px solid var(--pay-line); color:#a7f3d0; border-radius:14px; padding:14px 16px; margin-bottom:8px; line-height:1.8; font-size:14px; }
 .ok-box.on { display:block; }
@@ -3290,6 +3299,7 @@ body.ro .pay-box.on { display:block; }
     <span class="brand-sub" id="side-brand-sub">تسویه فروش</span>
     <div class="rank-mini" id="side-brand-rank"></div>
   </div>
+  <a class="mi" id="nav-detail" hidden>ریز حساب</a>
   <a class="mi" id="nav-home" href=".">ادمین‌ها</a>
   <a class="mi op-only" href="limits">تسویه و اعتبار مدیران</a>
   <a class="mi op-only" href="audit">دفتر موازی و مغایرت‌ها</a>
@@ -3361,22 +3371,23 @@ body.ro .pay-box.on { display:block; }
   <div class="pay-box" id="pay-box">
     <div class="label">مبلغ دقیق کارت‌به‌کارت</div>
     <div class="pay-amts">
-      <div class="amt" id="pay-amt">—</div>
+
       <div class="amt-rial" id="pay-rial">—</div>
     </div>
-    <div class="hint" id="pay-hint">لطفا دقیقا مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود</div>
-  </div>
-  <div class="card" id="pay-card" hidden>
+    <div class="hint" id="pay-hint">لطفا <strong>دقیقا</strong> مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود</div>
+  <div id="pay-card" hidden>
     شماره کارت
     <bdi dir="ltr" id="pay-card-number"></bdi>
     <span aria-hidden="true">|</span>
     <a href="#" id="pay-card-copy" aria-label="کپی شماره کارت">کپی</a>
   </div>
+  </div>
   <div class="ok-box" id="ok-box"></div>
   <div class="kpi" id="kpi"></div>
   <section class="card net-card" id="network-box" hidden>
     <details id="network-toggle">
-    <summary style="cursor:pointer;font-weight:bold;padding:10px 0">شبکه نمایندگی <span class="mut" id="network-summary"></span></summary>
+    <summary style="cursor:pointer;font-weight:bold;padding:10px 0">ریز حساب</summary>
+    <div id="own-summary" class="kpi"></div>
     <div class="kpi" id="network-kpi" style="margin-top:10px"></div>
     <div id="network-members" style="margin-top:12px"></div>
     </details>
@@ -3843,7 +3854,7 @@ function buildReport(d){
   lines.push('مجموع بدهی: ' + d.total_h + ' (دوره + بدهی قبلی)');
   if (d.pay && d.pay > 0) {
     lines.push('مبلغ دقیق کارت‌به‌کارت:');
-    lines.push('  ' + d.pay_h);
+
     lines.push('  ' + (d.pay_rial_h || ''));
     lines.push('لطفا دقیقا مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود');
   }
@@ -4055,14 +4066,14 @@ function renderAdmin(d, hist){
     if (readOnly && d.is_child && d.admin_id === meAdminId) {
       if ($('pay-hint')) $('pay-hint').textContent = 'این مبلغ را به مدیر ارشد خودتان بپردازید (نه به مالک پنل).';
     } else if ($('pay-hint')) {
-      $('pay-hint').textContent = 'لطفا دقیقا مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود';
+      $('pay-hint').innerHTML = 'لطفا <strong>دقیقا</strong> مبلغ درج شده را واریز بفرمایید تا خودکار ثبت شود';
     }
-    const tomanTxt = d.pay_h || '—';
+
     let rialTxt = d.pay_rial_h || '';
     if (!rialTxt && Number(d.pay) > 0) {
       rialTxt = (Number(d.pay) * 10).toLocaleString('fa-IR') + ' ریال';
     }
-    if ($('pay-amt')) $('pay-amt').textContent = tomanTxt;
+
     if ($('pay-rial')) {
       $('pay-rial').textContent = rialTxt || '—';
       $('pay-rial').style.display = 'block';
@@ -4082,31 +4093,33 @@ function renderAdmin(d, hist){
       okBox.innerHTML = '';
     }
   }
+  $('kpi').hidden=isParentView;
   if (isParentView) {
-    // روی موبایل اعداد شبکه کافی‌اند؛ KPI خودی خلاصه می‌ماند
-    $('kpi').innerHTML = [
-      ['فروش خودتان این دوره', d.toman_h, ''],
-      ['بدهی خودتان', d.total_h, ownClean ? 'ok' : 'hi'],
-    ].map(([k,v,cls]) => `<div class="${cls}"><span class="mut">${k}</span><b>${esc(v)}</b></div>`).join('');
+    $('own-summary').innerHTML='<div><span class="mut">مجموع بدهی خودتان</span><b>'+esc(d.total_h)+'</b></div>';
   } else {
     $('kpi').innerHTML = [
       ['بدهی قبلی', d.debt_h, d.debt > 0 ? 'hi' : ''],
       ['مبلغ این دوره', d.toman_h, ''],
       ['مجموع بدهی', d.total_h, ownClean ? 'ok' : 'hi'],
-      ['مبلغ واریز', settledClean ? '—' : (d.pay_both_h || d.pay_h || d.total_h), (!settledClean && d.pay > 0) ? 'hi' : ''],
+      ['مبلغ واریز', settledClean ? '—' : (d.pay_rial_h || '—'), (!settledClean && d.pay > 0) ? 'hi' : ''],
     ].map(([k,v,cls]) => `<div class="${cls}"><span class="mut">${k}</span><b>${esc(v)}</b></div>`).join('');
   }
 
   const nbox = $('network-box');
   if (nbox) {
     if (isParentView) {
-      nbox.hidden = false;
-      const toggle=$('network-toggle'), key='settle-network-'+d.admin_id;
-      $('network-summary').textContent=' · '+(d.child_ids||[]).length+' مدیر · قابل واریز '+net.total_h+' تومان';
-      if(toggle.dataset.key!==key){
-        toggle.dataset.key=key;
-        try{toggle.open=localStorage.getItem(key)==='open';}catch{}
-        toggle.ontoggle=()=>{try{localStorage.setItem(key,toggle.open?'open':'closed');}catch{}};
+      const detail=params.get('view')==='detail';
+      const nav=$('nav-detail');
+      nav.hidden=false;
+      nav.href='?id='+d.admin_id+'&view=detail';
+      nav.classList.toggle('active',detail);
+      nbox.hidden=!detail;
+      document.body.classList.toggle('breakdown',detail);
+      if(detail){
+        $('admin-title').textContent='ریز حساب';
+        $('nav-home').classList.remove('active');
+        const toggle=$('network-toggle');
+        if(!toggle.dataset.ready){toggle.open=true;toggle.dataset.ready='1';}
       }
       const wp = net.wholesale_price ? (Number(net.wholesale_price).toLocaleString('fa-IR') + '/گیگ') : '';
       $('network-kpi').innerHTML = [
@@ -4148,7 +4161,7 @@ function renderAdmin(d, hist){
     banners.push('<p class="hint">تعدادی یوزر از پنل حذف شده‌اند ولی بدهی سقف‌شان هنوز هست. برای انصراف واقعی از دکمهٔ <b>حذف بدون هزینه</b> استفاده کنید.</p>');
   }
   if (!settledClean && d.pay > 0 && !readOnly) {
-    banners.push('<p class="hint">برای ثبت خودکار دقیقاً <b>' + esc(d.pay_rial_h || d.pay_h) + '</b> (یا ' + esc(d.pay_h) + ') کارت‌به‌کارت کنید.</p>');
+    banners.push('<p class="hint">برای ثبت خودکار دقیقاً <b>' + esc(d.pay_rial_h) + '</b> کارت‌به‌کارت کنید.</p>');
   }
   const policy=d.sale_control;
   if(policy){
@@ -4251,6 +4264,8 @@ async function boot(){
     // Remove operator-only nodes from DOM (not just CSS hide) so Inspect also clean is.
     document.querySelectorAll('.op-only').forEach(el => el.remove());
     if (isParentUser) {
+      $('nav-detail').href='?id='+meAdminId+'&view=detail';
+      $('nav-detail').hidden=false;
       $('nav-home').textContent = 'شبکه من';
       $('nav-home').href = '.';
       if ($('home-title')) $('home-title').textContent = 'مدیران من';
