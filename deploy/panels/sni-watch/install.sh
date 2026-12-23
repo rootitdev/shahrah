@@ -64,7 +64,7 @@ if [[ -z "${AUTH_PASS}" ]]; then
 fi
 
 install -d -m 755 "$LIB" "$ETC" "$VAR"
-install -m 644 "$DIR/app.py" "$DIR/adult-domains.txt" "$DIR/sni_watch_lib.py" "$LIB/"
+install -m 644 "$DIR/app.py" "$DIR/relay.py" "$DIR/adult-domains.txt" "$DIR/sni_watch_lib.py" "$LIB/"
 install -m 755 "$DIR/sni-watch" /usr/local/sbin/sni-watch
 install -m 644 "$DIR/sni-watch.service" /etc/systemd/system/sni-watch.service
 

@@ -10,7 +10,9 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from contextlib import closing
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -42,7 +44,8 @@ _cfg: dict[str, str] = {}
 _adult: set[str] = set()
 _watch: dict[str, dict] = {}
 _watch_rows: list[dict] = []
-_coalesce: dict[tuple[str, str], tuple[float, int]] = {}
+_initialized = set()
+_resume_from = 0
 _login_hits: dict[str, list[float]] = {}
 _started = time.time()
 _collector_paused = threading.Event()
@@ -54,7 +57,6 @@ _collector_stats: dict[str, object] = {
     "last_match_ts": "",
     "last_match_label": "",
     "last_match_domain": "",
-    "backfill_done": False,
     "tail_errors": 0,
     "log_mtime": 0,
     "log_size": 0,
@@ -122,6 +124,8 @@ def db() -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    if path in _initialized:
+        return conn
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=8000")
     conn.execute(
@@ -154,6 +158,7 @@ def db() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL DEFAULT '')"
     )
     _normalize_watchlist_emails(conn)
+    _initialized.add(path)
     return conn
 
 
@@ -295,11 +300,20 @@ def collector_paused() -> bool:
 
 
 def set_collector_paused(paused: bool) -> None:
-    if paused:
-        _collector_paused.set()
-    else:
-        _collector_paused.clear()
-    meta_set("collector_paused", "1" if paused else "0")
+    global _resume_from
+    with _lock:
+        if not paused and collector_paused():
+            with closing(db()) as conn:
+                for path in log_paths():
+                    if path.exists():
+                        read_batch(conn, path, discard=True)
+            _resume_from = int(time.time()) + 1
+            meta_set("resume_from", str(_resume_from))
+        meta_set("collector_paused", "1" if paused else "0")
+        if paused:
+            _collector_paused.set()
+        else:
+            _collector_paused.clear()
 
 
 def fmt_when_iran(ts: float) -> str:
@@ -342,14 +356,22 @@ def clear_hits() -> int:
     finally:
         conn.close()
     with _lock:
-        _coalesce.clear()
+        _last_seen.clear()
+        _collector_stats.update(last_match_domain="",last_match_label="",last_match_ts="")
     return int(n)
 
 
 def _usermap() -> dict[str, str]:
     path = Path(_cfg.get("USERMAP") or "/etc/sni-watch/usermap.json")
-    if not path.exists():
+    try:
+        st = path.stat()
+        return _cached_map(path, st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
         return {}
+
+
+@lru_cache(maxsize=2)
+def _cached_map(path, mtime, size, inode):
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -504,11 +526,17 @@ def log_paths() -> list[Path]:
 
 
 def refresh_watch() -> None:
+    with _lock:
+        _refresh_watch_locked()
+
+
+def _refresh_watch_locked() -> None:
     global _watch, _watch_rows
     conn = db()
     rows = conn.execute(
-        "SELECT email, label, enabled, aliases FROM watchlist"
+        "SELECT email, label, enabled, aliases, created FROM watchlist"
     ).fetchall()
+    resumes = dict(conn.execute("SELECT k,v FROM meta WHERE k LIKE 'resume:%'"))
     conn.close()
     by_key: dict[str, dict] = {}
     unique: list[dict] = []
@@ -518,12 +546,17 @@ def refresh_watch() -> None:
             "email": email,
             "label": r["label"] or r["email"],
             "enabled": bool(r["enabled"]),
+            "start": int(r["created"]),
+            "resumed": int(resumes.get("resume:"+email, 0)),
         }
         unique.append(meta)
         for key in _alias_set(email, r["aliases"] or "", r["label"] or ""):
             by_key[key] = meta
     _watch = by_key
     _watch_rows = unique
+    for key in list(_last_seen):
+        if not by_key.get(key, {}).get("enabled"):
+            _last_seen.pop(key, None)
 
 
 def list_clients() -> list[dict]:
@@ -547,7 +580,7 @@ def list_clients() -> list[dict]:
             bool(row["enabled"]),
             aliases,
         )
-        seen = _last_seen.get(email) or {}
+        seen = (_last_seen.get(email) or {}) if row["enabled"] else {}
         client["last_seen_ts"] = str(seen.get("log_ts") or "")
         client["last_seen_domain"] = str(seen.get("domain") or "")
         client["seen_lines"] = int(seen.get("seen") or 0)
@@ -585,7 +618,8 @@ def collector_status() -> dict:
         "last_match_ts": str(_collector_stats.get("last_match_ts") or ""),
         "last_match_label": str(_collector_stats.get("last_match_label") or ""),
         "last_match_domain": str(_collector_stats.get("last_match_domain") or ""),
-        "backfill_done": bool(_collector_stats.get("backfill_done")),
+        "healthy": time.time() - _collector_stats.get("heartbeat", 0) < 15,
+        "fresh": any(f["exists"] and 0 <= time.time()-f["mtime"] < 120 for f in files),
         "tail_errors": int(_collector_stats.get("tail_errors") or 0),
         "log_mtime": int(_collector_stats.get("log_mtime") or 0),
         "log_size": int(_collector_stats.get("log_size") or 0),
@@ -628,29 +662,23 @@ def parse_line(line: str) -> dict | None:
         return None
     if IPV4_RE.match(dest) or dest.startswith("::") or dest.count(":") >= 2:
         return None
-    src = ""
-    sm = re.search(r"from (?:tcp:|udp:)?(\d{1,3}(?:\.\d{1,3}){3}):\d+", line)
-    if sm:
-        src = sm.group(1)
     return {
         "log_ts": m.group("ts"),
         "email": email,
         "domain": dest,
-        "src": src,
     }
 
 
-def _resolve_watch_meta(email: str) -> dict | None:
+def _resolve_watch_meta(email: str, mapping=None) -> dict | None:
     """Match log email (numeric id / uuid / username) → enabled watchlist row."""
     seed = (email or "").strip().lower()
     if not seed:
         return None
-    umap = _usermap()
-    mapped = str(umap.get(seed) or "").strip().lower()
     with _lock:
         meta = _watch.get(seed)
         if meta:
             return meta
+        mapped = (mapping if mapping is not None else _usermap()).get(seed)
         if mapped:
             meta = _watch.get(mapped)
             if meta:
@@ -659,160 +687,121 @@ def _resolve_watch_meta(email: str) -> dict | None:
         return None
 
 
-def record_hit(ev: dict) -> bool:
-    domain = _host_only(ev.get("domain") or "")
-    if not domain or not is_adult(domain):
-        return False
-    meta = _resolve_watch_meta(ev.get("email") or "")
-    if not meta or not meta.get("enabled"):
-        return False
-    now = time.time()
-    window = float(_cfg.get("COALESCE_SEC") or 120)
-    stored = meta["email"]
-    key = (stored, domain)
-    with _lock:
-        prev = _coalesce.get(key)
-        conn = db()
-        try:
-            if prev and now - prev[0] < window:
-                conn.execute(
-                    "UPDATE hits SET count = count + 1, ts = ?, log_ts = ?, src = ? WHERE id = ?",
-                    (now, ev["log_ts"], ev.get("src") or "", prev[1]),
-                )
-                _coalesce[key] = (now, prev[1])
-            else:
-                cur = conn.execute(
-                    "INSERT INTO hits(ts, log_ts, email, domain, src, count) VALUES (?,?,?,?,?,1)",
-                    (now, ev["log_ts"], stored, domain, ev.get("src") or ""),
-                )
-                _coalesce[key] = (now, int(cur.lastrowid))
-        finally:
-            conn.close()
-        _collector_stats["matched"] = int(_collector_stats.get("matched") or 0) + 1
-        _collector_stats["last_match_ts"] = ev.get("log_ts") or ""
-        _collector_stats["last_match_label"] = meta.get("label") or stored
-        _collector_stats["last_match_domain"] = domain
-    return True
-
-
-def ingest_line(line: str) -> None:
+def ingest_line(conn, line, now, mapping=None):
+    if collector_paused():
+        return
     ev = parse_line(line)
     if not ev:
         return
-    _collector_stats["lines_ok"] = int(_collector_stats.get("lines_ok") or 0) + 1
-    _collector_stats["last_line_ts"] = ev.get("log_ts") or ""
-    domain = _host_only(ev.get("domain") or "")
-    meta = _resolve_watch_meta(ev.get("email") or "")
-    if meta:
-        pk = str(meta.get("email") or "")
-        with _lock:
-            prev = _last_seen.get(pk) or {}
-            _last_seen[pk] = {
-                "log_ts": ev.get("log_ts") or "",
-                "domain": domain,
-                "seen": int(prev.get("seen") or 0) + 1,
-                "label": meta.get("label") or pk,
-            }
-    if is_adult(domain):
-        _collector_stats["adult_seen"] = int(_collector_stats.get("adult_seen") or 0) + 1
-        record_hit(ev)
+    _collector_stats["lines_ok"] += 1
+    _collector_stats["last_line_ts"] = ev["log_ts"]
+    meta = _resolve_watch_meta(ev["email"], mapping)
+    if not meta or not meta["enabled"]:
+        return
+    ts = datetime.strptime(ev["log_ts"], "%Y/%m/%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    if ts < max(_resume_from, meta.get("start", 0), meta.get("resumed", 0)) or not now - retention_sec() <= ts <= now + 60:
+        return
+    email, domain = meta["email"], ev["domain"]
+    _last_seen[email] = dict(log_ts=ev["log_ts"], domain=domain, ts=ts,
+                             seen=_last_seen.get(email, {}).get("seen", 0) + 1,
+                             label=meta["label"])
+    if not is_adult(domain):
+        return
+    _collector_stats["adult_seen"] += 1
+    window = float(_cfg.get("COALESCE_SEC") or 120)
+    # Keep groups within a single Tehran calendar day, even after restart.
+    start = datetime.fromtimestamp(ts, IRAN_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    row = conn.execute(
+        "SELECT id FROM hits WHERE email=? AND domain=? AND ts>=? AND ts<=? ORDER BY ts DESC LIMIT 1",
+        (email, domain, max(start.timestamp(), ts-window), ts)
+    ).fetchone()
+    values = (ts, ev["log_ts"], "")
+    if row:
+        conn.execute("UPDATE hits SET ts=?,log_ts=?,src=?,count=count+1 WHERE id=?", (*values, row[0]))
+    else:
+        conn.execute("INSERT INTO hits(ts,log_ts,src,email,domain) VALUES (?,?,?,?,?)",
+                     (*values, email, domain))
+    _collector_stats["matched"] += 1
+    _collector_stats.update(last_match_ts=ev["log_ts"], last_match_label=meta["label"],
+                            last_match_domain=domain)
 
 
-def backfill_tail(max_bytes: int = 32_000_000) -> int:
-    """Scan the end of access.log once so recent visits appear after deploy/add."""
-    refresh_watch()
-    matched = 0
-    for path in log_paths():
-        try:
-            size = path.stat().st_size
-        except OSError:
-            continue
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as f:
-                if size > max_bytes:
-                    f.seek(size - max_bytes)
-                    f.readline()
-                for line in f:
-                    before = int(_collector_stats.get("matched") or 0)
-                    ingest_line(line)
-                    if int(_collector_stats.get("matched") or 0) > before:
-                        matched += 1
-        except OSError:
-            continue
-    _collector_stats["backfill_done"] = True
-    return matched
-
-
-def prune_hits() -> None:
-    cutoff = time.time() - retention_sec()
-    conn = db()
-    try:
-        conn.execute("DELETE FROM hits WHERE ts < ?", (cutoff,))
-    finally:
-        conn.close()
-
-
-def follow_log() -> None:
-    states: dict[str, tuple[int, int, bool]] = {}
-    last_prune = 0.0
-    last_refresh = 0.0
-    replay = (_cfg.get("REPLAY_LOG") or "").strip() in {"1", "true", "yes"}
-    while True:
-        now = time.time()
-        if collector_paused():
-            for path in log_paths():
-                try:
-                    st = path.stat()
-                    states[str(path)] = (st.st_size, st.st_ino, True)
-                except FileNotFoundError:
-                    states[str(path)] = (0, -1, False)
-            if now - last_prune > 600:
-                prune_hits()
-                last_prune = now
-            time.sleep(1.5)
-            continue
-        for path in log_paths():
-            key = str(path)
-            pos, inode, primed = states.get(key, (0, -1, False))
-            try:
-                st = path.stat()
-            except FileNotFoundError:
-                states[key] = (0, -1, False)
-                continue
-            _collector_stats["log_size"] = int(st.st_size)
-            _collector_stats["log_mtime"] = int(st.st_mtime)
-            if not primed and not replay:
-                # First attach at EOF; recent history is loaded once via backfill_tail().
-                states[key] = (st.st_size, st.st_ino, True)
-                continue
-            if st.st_ino != inode or st.st_size < pos:
+def read_batch(conn, path, discard=False):
+    """Commit a complete-line offset and its events in the same transaction."""
+    key = "tail:" + str(path)
+    with path.open("rb") as stream:
+        st = os.fstat(stream.fileno())
+        saved = conn.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+        pos = st.st_size
+        if saved and not discard and not collector_paused():
+            inode, pos, marker = json.loads(saved[0])
+            if inode != st.st_ino or pos > st.st_size:
                 pos = 0
-                inode = st.st_ino
+            elif pos:
+                stream.seek(max(0, pos-64))
+                if hashlib.sha256(stream.read(min(pos, 64))).hexdigest() != marker:
+                    pos = 0  # copytruncate with rapid regrowth
+            if pos == st.st_size and inode == st.st_ino:
+                return False
+        elif saved and json.loads(saved[0])[:2] == [st.st_ino, pos]:
+            return False
+        stream.seek(pos)
+        data = stream.read(256 * 1024) if not discard and not collector_paused() else b""
+        end = data.rfind(b"\n") + 1
+        if data and not end and len(data) == 256 * 1024:
+            pos += len(data)
+            _collector_stats["tail_errors"] += 1
+        pos += end
+        stream.seek(max(0, pos-64))
+        marker = hashlib.sha256(stream.read(min(pos, 64))).hexdigest()
+        now = time.time()
+        mapping = _usermap() if end else {}
+        conn.execute("BEGIN IMMEDIATE")
+        with conn:
+            for line in data[:end].splitlines():
+                try:
+                    ingest_line(conn, line.decode("utf8", "replace"), now, mapping)
+                except (ValueError, OverflowError):
+                    _collector_stats["tail_errors"] += 1
+            conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)",
+                         (key, json.dumps([st.st_ino, pos, marker])))
+        _collector_stats.update(log_size=st.st_size, log_mtime=int(st.st_mtime))
+        return pos < st.st_size and bool(end)
+
+
+def prune_hits():
+    cutoff = time.time() - retention_sec()
+    with closing(db()) as conn:
+        conn.execute("DELETE FROM hits WHERE ts < ?", (cutoff,))
+    for key, value in list(_last_seen.items()):
+        if value.get("ts", 0) < cutoff:
+            _last_seen.pop(key, None)
+
+
+def follow_log():
+    last_prune = last_refresh = 0
+    with closing(db()) as conn:
+        while True:
+            busy = False
             try:
-                with path.open("r", encoding="utf-8", errors="replace") as f:
-                    f.seek(pos)
-                    while True:
-                        line = f.readline()
-                        if not line:
-                            break
+                now = time.monotonic()
+                with _lock:
+                    if now - last_refresh > 5:
+                        refresh_watch()
+                        last_refresh = now
+                    if now - last_prune > 600:
+                        prune_hits()
+                        last_prune = now
+                    for path in log_paths():
                         try:
-                            ingest_line(line)
-                        except Exception:
-                            _collector_stats["tail_errors"] = (
-                                int(_collector_stats.get("tail_errors") or 0) + 1
-                            )
-                    pos = f.tell()
-            except OSError:
-                _collector_stats["tail_errors"] = int(_collector_stats.get("tail_errors") or 0) + 1
-                continue
-            states[key] = (pos, inode, True)
-        if now - last_refresh > 5:
-            refresh_watch()
-            last_refresh = now
-        if now - last_prune > 600:
-            prune_hits()
-            last_prune = now
-        time.sleep(0.4)
+                            busy |= read_batch(conn, path)
+                        except OSError:
+                            _collector_stats["tail_errors"] += 1
+                    _collector_stats["heartbeat"] = time.time()
+            except Exception:
+                conn.rollback()
+                _collector_stats["tail_errors"] += 1
+            time.sleep(0.02 if busy else 0.6)
 
 
 def verify_password(password: str) -> bool:
@@ -1104,7 +1093,7 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
 <div class="grid">
   <section class="card">
     <h2>کلاینت‌های تحت نظر</h2>
-    <div class="hint-box">فقط همین لیست مانیتور می‌شود. نام کاربری، UUID یا id عددی را بزنید؛ در لاگ با فیلد <b>email:</b> جور می‌شود. بعد از افزودن، چند ساعت اخیر لاگ هم یک‌بار اسکن می‌شود.</div>
+    <div class="hint-box">فقط همین لیست مانیتور می‌شود. نام کاربری، UUID یا id عددی را بزنید؛ در لاگ با فیلد <b>email:</b> جور می‌شود. ثبت رخدادها از زمان فعال‌سازی شروع می‌شود.</div>
     <div class="row add-row">
       <input id="email" placeholder="نام کاربری / UUID / id" autocomplete="off">
       <input id="label" placeholder="برچسب نمایشی (اختیاری)" autocomplete="off">
@@ -1123,6 +1112,9 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
       <select id="filter"><option value="">همه کلاینت‌ها</option></select>
     </div>
     <div id="hits"></div>
+    <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:14px auto">
+      <button id="prev" class="ghost">قبلی</button><span id="paging"></span><button id="next" class="ghost">بعدی</button>
+    </div>
   </section>
 </div>
 </div>
@@ -1300,16 +1292,14 @@ function renderStatus(st){
   const logTxt = logs.length
     ? logs.map(l => (l.exists ? ('لاگ ' + Math.round((l.size||0)/1048576) + 'MB') : ('لاگ نیست'))).join(' · ')
     : 'مسیر لاگ تنظیم نشده';
-  const live = !st.paused && logOk;
-  const last = st.last_line_ts ? ('آخرین خط لاگ: ' + st.last_line_ts) : 'هنوز خطی از لاگ خوانده نشده';
+  const live = !st.paused && logOk && st.healthy && st.fresh;
+  const last = st.last_line_ts ? ('آخرین خط لاگ: ' + st.last_line_ts+' UTC') : 'هنوز خطی از لاگ خوانده نشده';
   const match = st.last_match_domain
     ? ('آخرین ثبت: ' + (st.last_match_label||'') + ' → ' + st.last_match_domain)
     : 'هنوز رویدادی برای کلاینت‌های این لیست ثبت نشده';
-  const lag = (st.log_mtime && st.last_line_ts)
-    ? ''
-    : '';
+  const lag = logs.some(l=>l.mtime) ? ' · آخرین تغییر فایل '+new Date(Math.max(...logs.map(l=>l.mtime||0))*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}) : '';
   el.innerHTML = '<span class="dot '+(live?'':'off')+'"></span>'
-    + '<b>'+(st.paused?'متوقف':'در حال خواندن لاگ زنده')+'</b>'
+    + '<b>'+(st.paused?'متوقف':!logOk?'فایل لاگ پیدا نشد':!st.healthy?'جمع‌آوری پاسخ نمی‌دهد':!st.fresh?'بیش از ۲ دقیقه بدون لاگ تازه':'لاگ تازه دریافت شد')+'</b>'
     + ' · ' + (st.watched||0) + ' کلاینت فعال'
     + ' · فهرست دامنه ' + (st.adult_domains||0)
     + ' · خطوط ' + (st.lines_ok||0)
@@ -1352,6 +1342,11 @@ function renderWatch(list){
 function renderHits(rows, stats){
   const days = stats.retention_days || 2;
   $('stats').textContent = stats.watched + ' کلاینت فعال · ' + stats.today + ' امروز · ' + stats.total + ' در ' + days + ' روز';
+  page=stats.page||1;
+  $('prev').disabled=page===1;
+  $('next').disabled=page>=stats.pages;
+  $('paging').textContent=page+' از '+stats.pages;
+  $('stats').textContent+=' · '+stats.groups+' گروه رخداد';
   const f = $('filter').value;
   const show = f ? rows.filter(h => h.email === f) : rows;
   if (!show.length){
@@ -1363,17 +1358,21 @@ function renderHits(rows, stats){
       <div class="dom">${esc(h.domain)}</div>
       <div class="mut">${esc(h.label)}</div>
     </div>
-    <div class="time">${esc(h.when_h || h.log_ts)}<div class="cnt">${h.count>1? (h.count+' بار') : '۱ بار'}</div></div>
+    <div class="time">${esc(new Date(h.ts*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}))}<div class="cnt">${h.count>1? (h.count+' بار') : '۱ بار'}</div></div>
   </div>`).join('');
 }
+let page=1, requestId=0;
 async function refresh(){
-  const [w, h] = await Promise.all([api('api/watchlist'), api('api/hits')]);
-  if (!w || !h) return;
-  if (h.stats && typeof h.stats.paused === 'boolean') setPaused(h.stats.paused);
-  renderStatus(h.status || w.status);
-  applyClients(w.clients || []);
-  renderHits(h.hits || [], h.stats || {});
+  const id=++requestId;
+  const h=await api('api/hits?page='+page+'&client='+encodeURIComponent($('filter').value));
+  if(!h || id!==requestId) return;
+  setPaused(h.stats.paused);
+  renderStatus(h.status);
+  applyClients(h.clients);
+  renderHits(h.hits, h.stats);
 }
+$('prev').onclick=()=>{page=Math.max(1,page-1);refresh();};
+$('next').onclick=()=>{page++;refresh();};
 $('watch').onclick = async (ev) => {
   const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-act]') : null;
   if (!btn) return;
@@ -1421,9 +1420,9 @@ $('clear').onclick = async () => {
   await api('api/hits/clear', {});
   refresh();
 };
-$('filter').onchange = refresh;
+$('filter').onchange = ()=>{page=1;refresh();};
 refresh();
-setInterval(refresh, 4000);
+setInterval(()=>{if(!document.hidden) refresh();}, 8000);
 }
 </script>
 </body>
@@ -1514,6 +1513,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found", "text/plain")
 
     def do_POST(self) -> None:  # noqa: N802
+        self.connection.settimeout(10)
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path == "/login":
             self._login()
@@ -1529,21 +1529,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             self._send(*json_bytes({"error": "auth"}, 401))
             return
-        if path == "/api/watchlist":
-            self._api_watch_add()
-            return
-        if path == "/api/watchlist/toggle":
-            self._api_watch_toggle()
-            return
-        if path == "/api/watchlist/delete":
-            self._api_watch_delete()
-            return
-        if path == "/api/collector":
-            self._api_collector()
-            return
-        if path == "/api/hits/clear":
-            self._api_hits_clear()
-            return
+        # Serialize mutations with the tailer to avoid stale enabled flags.
+        with _lock:
+            if path == "/api/watchlist":
+                self._api_watch_add()
+                return
+            if path == "/api/watchlist/toggle":
+                self._api_watch_toggle()
+                return
+            if path == "/api/watchlist/delete":
+                self._api_watch_delete()
+                return
+            if path == "/api/collector":
+                self._api_collector()
+                return
+            if path == "/api/hits/clear":
+                self._api_hits_clear()
+                return
         self._send(404, b"not found", "text/plain")
 
     def _login(self) -> None:
@@ -1599,12 +1601,6 @@ class Handler(BaseHTTPRequestHandler):
             )
         finally:
             conn.close()
-        # Pull recent adult hits for this client from the access log tail.
-        try:
-            mb = int(float(_cfg.get("REPLAY_TAIL_MB") or 24))
-        except ValueError:
-            mb = 24
-        backfill_tail(max(4, min(80, mb)) * 1_000_000)
         self._send(*json_bytes({"ok": True, "clients": list_clients(), "status": collector_status()}))
 
     def _api_watch_toggle(self) -> None:
@@ -1621,6 +1617,9 @@ class Handler(BaseHTTPRequestHandler):
                 "UPDATE watchlist SET enabled=? WHERE email=?", (enabled, pk)
             )
             email = pk.lower()
+            if enabled:
+                conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)",
+                             ("resume:"+email, str(int(time.time())+1)))
         finally:
             conn.close()
         self._send(
@@ -1645,6 +1644,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(*json_bytes({"error": "not_found"}, 404))
                 return
             conn.execute("DELETE FROM watchlist WHERE email=?", (pk,))
+            conn.execute("DELETE FROM meta WHERE k=?", ("resume:"+pk.lower(),))
             conn.execute(
                 "DELETE FROM hits WHERE email=? OR lower(email)=?",
                 (pk, pk.lower()),
@@ -1673,19 +1673,30 @@ class Handler(BaseHTTPRequestHandler):
         self._send(*json_bytes({"ok": True, "deleted": n}))
 
     def _api_hits(self) -> None:
-        refresh_watch()
-        conn = db()
+        params = parse_qs(urlparse(self.path).query)
+        email = params.get("client", [""])[0].lower()
         try:
+            page = max(1, int(params.get("page", ["1"])[0]))
+        except ValueError:
+            page = 1
+        size = 50
+        where = " WHERE ts >= ?" + (" AND email=?" if email else "")
+        args = [time.time() - retention_sec()]
+        if email:
+            args.append(email)
+        with closing(db()) as conn:
+            conn.execute("BEGIN")
+            groups, total, today = conn.execute(
+                "SELECT COUNT(*),coalesce(sum(count),0),"
+                "coalesce(sum(CASE WHEN ts>=? THEN count ELSE 0 END),0) FROM hits" + where,
+                [iran_day_start_ts(), *args],
+            ).fetchone()
+            pages = max(1, (groups + size - 1) // size)
+            page = min(page, pages)
             rows = conn.execute(
-                "SELECT ts, log_ts, email, domain, src, count FROM hits ORDER BY ts DESC LIMIT 400"
+                "SELECT ts,log_ts,email,domain,count FROM hits" + where +
+                " ORDER BY ts DESC,id DESC LIMIT ? OFFSET ?", [*args, size, (page-1)*size]
             ).fetchall()
-            day0 = iran_day_start_ts()
-            today = conn.execute(
-                "SELECT COUNT(*) FROM hits WHERE ts >= ?", (day0,)
-            ).fetchone()[0]
-            total = conn.execute("SELECT COUNT(*) FROM hits").fetchone()[0]
-        finally:
-            conn.close()
         hits = []
         for r in rows:
             email = r["email"]
@@ -1700,7 +1711,6 @@ class Handler(BaseHTTPRequestHandler):
                     "email": email,
                     "label": meta.get("label") or email,
                     "domain": r["domain"],
-                    "src": r["src"],
                     "count": r["count"],
                 }
             )
@@ -1709,9 +1719,11 @@ class Handler(BaseHTTPRequestHandler):
             *json_bytes(
                 {
                     "hits": hits,
+                    "clients": list_clients(),
                     "stats": {
                         "watched": st["watched"],
                         "today": today,
+                        "groups": groups, "page": page, "pages": pages,
                         "total": total,
                         "uptime_sec": int(time.time() - _started),
                         "paused": st["paused"],
@@ -1724,25 +1736,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global _cfg, _adult
+    global _cfg, _adult, _resume_from
     _cfg = load_cfg()
     if not _cfg.get("AUTH_HASH") or not _cfg.get("SESSION_SECRET"):
         raise SystemExit("missing AUTH_HASH or SESSION_SECRET in config")
     _adult = _load_domains()
     Path(_cfg["DB_PATH"]).parent.mkdir(parents=True, exist_ok=True)
     db().close()
+    _resume_from = int(meta_get("resume_from", "0"))
     if meta_get("collector_paused") == "1":
         _collector_paused.set()
     prune_hits()
     refresh_watch()
-    try:
-        mb = int(float(_cfg.get("REPLAY_TAIL_MB") or 24))
-    except ValueError:
-        mb = 24
-    try:
-        backfill_tail(max(4, min(80, mb)) * 1_000_000)
-    except Exception:
-        pass
     t = threading.Thread(target=follow_log, name="sni-tail", daemon=True)
     t.start()
     listen = _cfg.get("LISTEN") or "127.0.0.1:8787"
