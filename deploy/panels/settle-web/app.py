@@ -3148,7 +3148,7 @@ body.own-finance #user-panel,
 body.plans #page-shop>.pad>section:not(.plan-panel),
 body.ro:not(.plans) #page-shop .plan-panel,
 #overview[hidden],#finance-links[hidden],#nav-team[hidden],#nav-detail[hidden],#network-box[hidden],#kpi[hidden]{display:none!important}
-#overview{max-width:1060px;margin:auto}
+#overview{width:100%;min-width:0;max-width:1060px;margin-inline:auto}
 .overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px}
 .overview-grid article,.rules{padding:20px;border:1px solid #293d59;border-radius:18px;background:#111e31;line-height:1.9}
 .overview-grid article:first-child{background:linear-gradient(125deg,#113936,#112333);border-color:#23635d}
@@ -3250,6 +3250,7 @@ body.ro:not(.plans) #page-shop .plan-panel,
   }
   .actions label.hint input { flex:1; width:auto !important; min-width:0; max-width:none; }
   body.ro .actions { grid-template-columns:1fr 1fr; }
+  body.overview #page-admin>.pad { padding-inline:6px; grid-template-columns:minmax(0,1fr); }
   .pad { padding:10px; gap:10px; max-width:100%; min-width:0; }
   .card { padding:12px; border-radius:12px; max-width:100%; min-width:0; overflow:visible; }
   .card .table-wrap { margin-inline:-4px; padding-bottom:4px; }
