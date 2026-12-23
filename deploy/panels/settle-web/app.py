@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import functools
+import logging
+from contextlib import closing
+import shadow_sales
 import hmac
 import json
 import os
@@ -92,11 +96,38 @@ def load_cfg() -> dict[str, str]:
     return d
 
 
+_schema_ready = set()
+_schema_lock = threading.Lock()
+_finance_lock = threading.RLock()
+PG_PATH = Path(os.environ.get("SETTLE_PANEL_DB", "/var/lib/pasarguard/db.sqlite3"))
+
+
+def serialized(fn):
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        with _finance_lock:
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                invalidate_admin_list_cache()
+    return call
+
+
 def db() -> sqlite3.Connection:
     path = Path(_cfg["DB_PATH"])
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    if path not in _schema_ready:
+        with _schema_lock:
+            if path not in _schema_ready:
+                _ensure_schema(conn)
+                _schema_ready.add(path)
+    conn.execute("PRAGMA busy_timeout=8000")
+    return conn
+
+
+def _ensure_schema(conn):
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=8000")
     conn.execute(
@@ -519,6 +550,14 @@ def process_sms_webhook(
     for cand in pay.toman_candidates_from_sms(raw_amount):
         conn_p = db()
         try:
+            held = conn_p.execute(
+                "SELECT id,admin_id FROM pay_order WHERE pay_amount=? AND status IN ('processing','review') "
+                "AND (? IS NULL OR admin_id=?) LIMIT 1", (cand, seller_admin_id, seller_admin_id)
+            ).fetchone()
+            if held:
+                log_sms(sender_n, body, fp, parsed, "review", admin_id=held["admin_id"],
+                        detail=f"بررسی سفارش #{held['id']}")
+                return {"ok": True, "status": "review"}
             pay_hit = pay.find_pending_by_amount(
                 conn_p, cand, admin_id=seller_admin_id
             )
@@ -973,6 +1012,14 @@ def _panel_query_api(sql: str, args: list) -> list[dict]:
 
 
 def panel_query(sql: str, args: list | None = None) -> list[dict]:
+    if PG_PATH.is_file():
+        with closing(shadow_sales.source(PG_PATH)) as src:
+            rows = [dict(r) for r in src.execute(sql, args or [])]
+        for row in rows:
+            if isinstance(row.get("expire"), str):
+                stamp = datetime.fromisoformat(row["expire"])
+                row["expire"] = int((stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp())
+        return rows
     if not _panel_local_ok():
         return _panel_query_api(sql, args or [])
     payload = json.dumps({"sql": sql, "args": args or []}, ensure_ascii=False)
@@ -1497,7 +1544,9 @@ def build_rows(admin_id: int, *, with_network: bool = True, lite: bool = False) 
             # Home list must stay fast; background scan_all_admins keeps tracks fresh.
             tracks = ledger.track_map(conn, admin_id)
             waives = ledger.pending_waive_map(conn, admin_id)
-            renewed = set()
+            renewed = {r[0] for r in conn.execute(
+                "SELECT DISTINCT user_id FROM pay_order WHERE admin_id=? AND status='paid' AND is_signup=0",
+                (admin_id,))}
         else:
             ledger.scan_admin(conn, admin_id, users, as_int=as_int)
             tracks = ledger.track_map(conn, admin_id)
@@ -1508,7 +1557,7 @@ def build_rows(admin_id: int, *, with_network: bool = True, lite: bool = False) 
                     int(r[0])
                     for r in conn.execute(
                         "SELECT DISTINCT user_id FROM pay_order WHERE admin_id=? AND status='paid' "
-                        "AND user_id IS NOT NULL AND detail LIKE '%مصرف قبلی ریست%'",
+                        "AND user_id IS NOT NULL AND is_signup=0",
                         (admin_id,),
                     )
                 }
@@ -1697,7 +1746,8 @@ def scan_all_admins() -> None:
                 ledger.expire_waives(conn)
             finally:
                 conn.close()
-        except Exception:
+        except Exception as exc:
+            logging.warning("Settlement scan failed for admin %s (%s)", aid, type(exc).__name__)
             continue
 
 
@@ -1720,6 +1770,7 @@ def start_scanner() -> None:
     t.start()
 
 
+@serialized
 def fulfill_pay_order(order_id: int) -> dict:
     conn = db()
     try:
@@ -1870,6 +1921,7 @@ def _attach_subscription_url(pub: dict | None, username: str | None = None) -> d
     return pub
 
 
+@serialized
 def create_pay_order_for_user(username: str, plan_id: int) -> dict:
     info = lookup_pay_user(username)
     if not info["has_card"]:
@@ -1952,6 +2004,7 @@ def public_signup_catalog(admin_id: int | None = None) -> dict:
     }
 
 
+@serialized
 def create_pay_signup_order(
     *, mobile: str, name: str, plan_id: int, admin_id: int | None = None
 ) -> dict:
@@ -2099,6 +2152,7 @@ def shop_payload(admin_id: int) -> dict:
     }
 
 
+@serialized
 def approve_pay_order(order_id: int, *, admin_id: int | None = None) -> dict:
     conn = db()
     try:
@@ -2121,6 +2175,7 @@ def approve_pay_order(order_id: int, *, admin_id: int | None = None) -> dict:
     return {"ok": True, "message": "سفارش تأیید و شارژ شد.", "order": pub}
 
 
+@serialized
 def reject_pay_order(order_id: int, *, admin_id: int | None = None) -> dict:
     conn = db()
     try:
@@ -2173,6 +2228,7 @@ def request_waive(admin_id: int, user_id: int, reason: str, requested_by: str) -
     return {"ok": True, "message": "درخواست ثبت شد؛ مدیر مطلع شد.", "request": row}
 
 
+@serialized
 def decide_waive_request(request_id: int, approve: bool) -> dict:
     conn = db()
     try:
@@ -2296,13 +2352,14 @@ def list_admins(*, scope_ids: list[int] | None = None) -> dict:
         else "list_admins:*"
     )
     cached = _cache_get(scope_key)
-    if isinstance(cached, dict) and "admins" in cached:
+    if not PG_PATH.is_file() and isinstance(cached, dict) and "admins" in cached:
         return cached
 
     # Warm panel user/admin lists once (shared by build_rows queries).
     try:
-        _fetch_admins_api()
-        _fetch_users_api()
+        if not PG_PATH.is_file():
+            _fetch_admins_api()
+            _fetch_users_api()
     except Exception:
         pass
 
@@ -2407,11 +2464,13 @@ def list_admins(*, scope_ids: list[int] | None = None) -> dict:
 
 
 def invalidate_admin_list_cache() -> None:
+    _panel_cache.pop("users", None)
     for k in list(_panel_cache.keys()):
         if str(k).startswith("list_admins:"):
             _panel_cache.pop(k, None)
 
 
+@serialized
 def do_settle_network(parent_id: int, kind: str, paid: int | None = None) -> dict:
     """Settle parent + all children; remaining debt stays on parent only."""
     if kind not in ("charge", "baseline"):
@@ -2543,6 +2602,7 @@ def do_settle_network(parent_id: int, kind: str, paid: int | None = None) -> dic
     return out
 
 
+@serialized
 def do_settle(admin_id: int, kind: str, paid: int | None = None, *, network: bool | None = None) -> dict:
     if kind not in ("charge", "baseline"):
         raise ValueError("نوع تسویه نامعتبر است.")
@@ -3221,6 +3281,7 @@ body.ro .pay-box.on { display:block; }
     <div class="rank-mini" id="side-brand-rank"></div>
   </div>
   <a class="mi" id="nav-home" href=".">ادمین‌ها</a>
+  <a class="mi op-only" href="audit">دفتر موازی و مغایرت‌ها</a>
   <a class="mi" id="nav-monthly" href="monthly">فروش ماهانه</a>
   <a class="mi" id="nav-shop" href="shop">فروش به مشتری</a>
   <a class="mi op-only" id="nav-costs" href="costs">هزینه و سود</a>
@@ -3881,7 +3942,7 @@ async function loadHome(){
 function initials(name){
   const s = String(name || '').trim();
   if (!s) return '؟';
-  const parts = s.replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
+  const parts = s.replace(/[_-]+/g, ' ').split(/\\s+/).filter(Boolean);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return s.slice(0, 2).toUpperCase();
 }
@@ -4954,6 +5015,17 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         is_op = sess["role"] == "op"
         try:
+            if path in ("/audit", "/api/audit"):
+                if not is_op:
+                    self._fail("دسترسی ندارید.", 403)
+                elif path == "/audit":
+                    self._send(200, Path(__file__).with_name("audit.html").read_bytes(),
+                               "text/html; charset=utf-8")
+                elif not PG_PATH.is_file():
+                    self._fail("منبع محلی برای تطبیق در دسترس نیست.", 503)
+                else:
+                    self._ok(shadow_sales.sync(_cfg["DB_PATH"], PG_PATH, DEFAULT_PRICE))
+                return
             if path == "/api/shop/list":
                 self._shop_list(sess, q)
                 return
@@ -5688,8 +5760,9 @@ def _warmup_admin_list() -> None:
     """Prefetch panel users + home list so first browser hit is not a 40s timeout."""
     time.sleep(1.5)
     try:
-        _fetch_admins_api()
-        _fetch_users_api()
+        if not PG_PATH.is_file():
+            _fetch_admins_api()
+            _fetch_users_api()
         list_admins()
     except Exception:
         pass
@@ -5702,6 +5775,8 @@ def main() -> None:
         raise SystemExit("missing AUTH_HASH or SESSION_SECRET in config")
     db().close()
     start_scanner()
+    if PG_PATH.is_file():
+        shadow_sales.start(_cfg["DB_PATH"], PG_PATH, DEFAULT_PRICE)
     threading.Thread(target=_warmup_admin_list, name="settle-warmup", daemon=True).start()
     listen = _cfg.get("LISTEN") or "127.0.0.1:8789"
     host, _, port_s = listen.rpartition(":")

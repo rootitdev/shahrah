@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دفتر موازی شاهراه</title>
+<style>
+@font-face{font-family:yekan;src:url(static/IRANYekanX-Medium.woff2)}
+*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:24px;color:#eef5ff;background:#091320;font:15px/1.9 yekan,Tahoma,sans-serif}
+header,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2{margin:8px 0}h1{font-size:26px}h2{font-size:18px}a{color:#5ce2cd}small,p{color:#afc3d9}
+section,article{background:#101f33;border:1px solid #253d56;border-radius:16px;padding:18px;margin:16px 0}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}article{margin:0}b{display:block;color:#62e1c4;font-size:21px}
+button,input,select{font:inherit;background:#1a304a;border:1px solid #37526e;color:inherit;padding:7px 13px;border-radius:10px;max-width:100%}button{cursor:pointer}button:hover{background:#226765}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:10px;text-align:right;border-bottom:1px solid #263d57}th{color:#91badc;font-weight:normal}
+#issues td:nth-child(3),#error{color:#ffc979}progress{accent-color:#20c6ae;width:100px}#pages{margin:10px}
+@media(max-width:600px){body{padding:12px}section,article{padding:12px}#cards{grid-template-columns:1fr 1fr}b{font-size:17px}td,th{padding:8px}input{width:100%}}
+@media print{body{color:black;background:white;font-size:10px}header,section:not(:last-of-type),#cards,#error,.tools,button,#pages{display:none}section{background:white;border:none}td,th{padding:3px;color:black}small,p{color:black}.scroll{overflow:visible}}
+</style>
+<header><div><a href="./">بازگشت به تسویه</a><h1>دفتر موازی فروش</h1></div><button id="refresh">به‌روزرسانی</button></header>
+<p>فقط برای تطبیق · مبالغ به تومان · تاریخ به وقت تهران · مانده و تسویهٔ رسمی تغییر نمی‌کند.</p>
+<div id="error" role="alert"></div><small id="date"></small><div id="cards"></div>
+<section><h2 id="ititle">نیازمند بررسی</h2>
+<p>اختلاف مثبت یعنی برآورد دفتر فعلی بیشتر است. تغییر دستی حجم، بخشودگی و فاصلهٔ ثبت پرداخت تا تسویه می‌توانند اختلاف ایجاد کنند. هیچ مبلغی را صرفاً بر این مبنا اصلاح نکنید.</p>
+<div class="scroll" id="issues"></div></section>
+<section><h2>پیامک‌های نیازمند تطبیق</h2>
+<p>حداکثر ۳۰۰ پیامک اخیر در این وضعیت‌ها · عدد خام بانک ممکن است ریال یا تومان باشد. این فهرست به معنی طلب یا پرداخت قطعی نیست.</p>
+<select id="status"><option value="">همه وضعیت‌ها</option></select><div id="payments" class="scroll" style="max-height:320px"></div></section>
+<section><h2>گردش ماهانه</h2><p>مبلغ سفارش‌های پرداخت‌شده شامل رقم شناسایی واریز است. وصولی نماینده جداست. خالص وصولی فقط وصولی تسویه و فروش دستی منهای هزینه‌های ثبت‌شده است و سود قطعی نیست.</p><div class="scroll" id="months"></div></section>
+<section><h2>عملکرد نماینده‌ها در ماه جاری</h2><div class="tools">هشدار بدهی از <input id="limit" type="number" min="0" placeholder="مبلغ به تومان"></div><p>آستانه فقط در این مرورگر ذخیره می‌شود و فروش را محدود نمی‌کند.</p><div class="scroll" id="agents"></div></section>
+<section><h2>خریدهای پرداخت‌شده</h2><div class="tools"><input type="search" placeholder="مشتری یا شماره سفارش" id="search"><select id="who"></select><button id="download">دریافت CSV</button><button id="print">چاپ فهرست جاری</button></div>
+<p>نرخ عمده مربوط به اولین مشاهده در دفتر موازی است. نرخ تاریخی سفارش‌های قدیمی ممکن است متفاوت باشد.</p>
+<div id="orders" class="scroll"></div><button id="prev">قبلی</button><span id="pages"></span><button id="next">بعدی</button></section>
+<script>
+const el=id=>document.getElementById(id),fmt=n=>typeof n==='number'?n.toLocaleString('fa-IR'):String(n??'—');
+const stamp=t=>new Date(t*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'});
+let d,page=0,filtered=[];
+function table(id,headers,rows){
+ const t=document.createElement('table');
+ for(const [i,row] of [headers,...rows].entries()){
+  const tr=t.insertRow();
+  for(const v of row){const cell=document.createElement(i?'td':'th');cell.textContent=fmt(v);tr.append(cell)}
+ }
+ el(id).replaceChildren(rows.length?t:'موردی پیدا نشد');
+}
+const name=id=>d.agents[id]?.name||id;
+function agents(){
+ const threshold=Number(el('limit').value);
+ table('agents',['نماینده','سفارش','فروش آنلاین','دستی','وصولی','ماندهٔ رسمی','وضعیت'],Object.entries(d.agents).sort((a,b)=>b[1].sales-a[1].sales).map(([id,a])=>[name(id),a.count,a.sales,a.manual,a.received,a.debt,threshold>0&&a.debt>=threshold?'بررسی اعتبار':'—']));
+}
+const titles=['سفارش','زمان','نماینده','مشتری','گیگ','روز','ساعت','قیمت پلن','مبلغ سفارش','نرخ مشاهده‌شده'];
+function orders(){
+ const q=el('search').value.trim().toLowerCase().replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
+ filtered=d.orders.filter(r=>(!el('who').value||String(r.admin_id)===el('who').value)&&
+ (r.username.toLowerCase().includes(q)||String(r.id).includes(q))).map(r=>[r.id,stamp(r.paid_ts),name(r.admin_id),r.username,r.gib||'نامحدود',r.days,r.hours,r.price_toman,r.pay_amount,r.observed_rate]);
+ const n=Math.max(1,Math.ceil(filtered.length/10));page=Math.max(0,Math.min(page,n-1));
+ table('orders',titles,filtered.slice(page*10,page*10+10));el('pages').textContent=fmt(page+1)+' / '+fmt(n);
+ el('prev').disabled=!page;el('next').disabled=page===n-1;
+}
+const messages={unmatched:'بدون تطبیق',unmatched_seller:'بدون تطبیق نماینده',parse_fail:'قالب ناشناخته',error:'خطای پردازش',review:'بررسی شارژ',order_manual:'تأیید دستی'};
+for(const [k,v] of Object.entries(messages))el('status').append(new Option(v,k));
+function payments(){
+ const items=d.payments.filter(r=>!el('status').value||el('status').value===r.status);
+ table('payments',['پیامک','زمان','نماینده','وضعیت','مبلغ خام'],items.map(r=>[r.id,stamp(r.ts),name(r.admin_id),messages[r.status],r.amount]));
+}
+el('status').onchange=payments;
+async function load(){
+ el('refresh').disabled=true;
+ try{
+  const res=await fetch('api/audit',{cache:'no-store'});
+  if(!res.ok)throw Error();
+  d=await res.json();el('error').textContent='';el('date').textContent='آخرین بررسی '+stamp(d.asof);
+  const a=d.monthly[d.month];el('cards').replaceChildren();
+  for(const [title,value] of [['فروش آنلاین این ماه',a.sales],['تعداد خرید',a.count],['وصولی تسویه',a.received],['هزینه ثبت‌شده',a.costs]]){
+   const box=document.createElement('article'),v=document.createElement('b');v.textContent=fmt(value);box.append(title,v);el('cards').append(box)
+  }
+  el('ititle').textContent='نیازمند بررسی · '+fmt(d.issues.length);
+  table('issues',['نماینده','شناسه مشتری','موضوع','مقدار یا شناسه'],d.issues.map(([id,...r])=>[name(id),...r]));
+  table('months',['ماه','سفارش','فروش آنلاین','فروش دستی','وصولی','هزینه','خالص وصولی'],Object.keys(d.monthly).sort().reverse().map(k=>{const m=d.monthly[k];return [k,m.count,m.sales,m.manual,m.received,m.costs,m.received+m.manual-m.costs]}));
+  el('who').replaceChildren(new Option('همه نماینده‌ها',''),...Object.keys(d.agents).map(i=>new Option(name(i),i)));
+  agents();orders();payments();
+ }catch{el('error').textContent='به‌روزرسانی ناموفق بود. دسترسی و زمان آخرین گزارش را بررسی کنید.'}
+ finally{el('refresh').disabled=false}
+}
+el('print').onclick=()=>window.print();
+el('refresh').onclick=load;el('prev').onclick=()=>{page--;orders()};el('next').onclick=()=>{page++;orders()};
+el('search').oninput=el('who').onchange=()=>{page=0;orders()};
+el('download').onclick=()=>{
+ const quote=x=>'"'+String(x??'').replace(/^[\s=+@-]/,c=>"'"+c).replaceAll('"','""')+'"';
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[titles,...filtered].map(r=>r.map(quote).join(',')).join('\n')],{type:'text/csv;charset=utf-8'}));a.download='sales.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+try{el('limit').value=localStorage.getItem('settleThreshold')||''}catch{}
+el('limit').oninput=()=>{if(d)agents();try{localStorage.setItem('settleThreshold',el('limit').value)}catch{}};
+load();
+</script></html>

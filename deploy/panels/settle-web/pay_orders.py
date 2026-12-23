@@ -206,8 +206,8 @@ def expire_orders(conn: sqlite3.Connection, now: float | None = None) -> int:
     n = int(cur.rowcount or 0)
     # Free reserved usernames when payment window ends (or order already expired).
     conn.execute(
-        "DELETE FROM pay_username_reserve WHERE expires_ts < ? "
-        "OR order_id IN (SELECT id FROM pay_order WHERE status!='pending')",
+        "DELETE FROM pay_username_reserve WHERE order_id NOT IN (SELECT id FROM pay_order WHERE status IN ('processing','review')) AND (expires_ts < ? "
+        "OR order_id IN (SELECT id FROM pay_order WHERE status!='pending'))",
         (now,),
     )
     return n
@@ -535,7 +535,7 @@ def delete_plan(conn: sqlite3.Connection, plan_id: int, admin_id: int | None = N
 def _pending_amounts(conn: sqlite3.Connection) -> set[int]:
     expire_orders(conn)
     rows = conn.execute(
-        "SELECT pay_amount FROM pay_order WHERE status='pending'"
+        "SELECT pay_amount FROM pay_order WHERE status IN ('pending','processing','review')"
     ).fetchall()
     return {int(r["pay_amount"]) for r in rows}
 
@@ -583,6 +583,9 @@ def create_order(
     signup_password: str = "",
 ) -> dict:
     expire_orders(conn)
+    if conn.execute("SELECT 1 FROM pay_order WHERE username=? COLLATE NOCASE "
+                    "AND status IN ('processing','review')", (username,)).fetchone():
+        raise ValueError("نتیجه پرداخت قبلی باید بررسی شود.")
     # One pending order per user at a time — replace by expiring old.
     conn.execute(
         "UPDATE pay_order SET status='expired', detail='سفارش جدید جایگزین شد' "
@@ -725,10 +728,12 @@ def reject_order(
         raise ValueError("این سفارش مال شما نیست.")
     if order["status"] != "pending":
         raise ValueError("فقط سفارش در انتظار قابل رد است.")
-    conn.execute(
-        "UPDATE pay_order SET status='rejected', detail=?, paid_ts=? WHERE id=?",
+    rejected = conn.execute(
+        "UPDATE pay_order SET status='rejected', detail=?, paid_ts=? WHERE id=? AND status='pending'",
         ("رد شده توسط ادمین", time.time(), order_id),
     )
+    if rejected.rowcount != 1:
+        raise ValueError("سفارش در حال بررسی است.")
     return dict(conn.execute("SELECT * FROM pay_order WHERE id=?", (order_id,)).fetchone())
 
 
@@ -948,20 +953,35 @@ def fulfill_order(
         return order
     if order["status"] != "pending":
         raise ValueError(f"وضعیت سفارش قابل شارژ نیست: {order['status']}")
-    if float(order["expires_ts"]) < time.time():
-        conn.execute(
-            "UPDATE pay_order SET status='expired', detail=? WHERE id=?",
-            ("مهلت پرداخت تمام شد", order_id),
-        )
-        conn.execute(
-            "DELETE FROM pay_username_reserve WHERE order_id=?",
-            (order_id,),
-        )
-        raise ValueError("مهلت پرداخت این سفارش تمام شده است.")
+    # Commit the claim before any remote side effect. Never retry ambiguous outcomes.
+    if conn.in_transaction:
+        raise RuntimeError("Order fulfillment needs an independent connection")
+    now = time.time()
+    claimed = conn.execute(
+        "UPDATE pay_order SET status='processing' WHERE id=? AND status='pending' AND expires_ts>=?",
+        (order_id, now),
+    )
+    conn.commit()
+    if claimed.rowcount != 1:
+        expire_orders(conn, now)
+        raise ValueError("مهلت سفارش گذشته یا در حال پردازش است.")
+    try:
+        return _deliver_claim(conn, order_id, order, apply)
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        conn.execute("UPDATE pay_order SET status='review', detail=? WHERE id=? AND status='processing'",
+                     ("بررسی دستی وضعیت شارژ در پاسارگارد لازم است", order_id))
+        conn.commit()
+        raise
 
+
+def _deliver_claim(conn, order_id, order, apply):
     created: dict | None = None
     is_signup = bool(int(order.get("is_signup") or 0)) or int(order.get("user_id") or 0) <= 0
-    if is_signup and not panel_username_taken(str(order["username"])):
+    if is_signup:
+        if panel_username_taken(str(order["username"])):
+            raise ValueError("نام کاربری قبلاً ایجاد شده است. بررسی دستی لازم است.")
         note = (
             f"pay-signup mobile={order.get('mobile') or '-'} "
             f"name={order.get('display_name') or '-'}"
@@ -983,7 +1003,7 @@ def fulfill_order(
 
     fn = apply or apply_topup
     try:
-        if created and float(order["gib"]) > 0:
+        if created is not None:
             # Already set limit/expire on create; just confirm.
             result = {
                 "username": order["username"],
@@ -1010,6 +1030,9 @@ def fulfill_order(
         )
         raise
 
+    if created is not None and not int(created.get("id") or 0):
+        raise ValueError("ساخت حساب تأیید نشد.")
+    conn.execute("BEGIN IMMEDIATE")
     if created:
         detail = (
             f"اکانت جدید ساخته شد · {order['gib']}GiB / "
@@ -1042,6 +1065,7 @@ def fulfill_order(
             "ON CONFLICT(admin_id, user_id) DO UPDATE SET billed_bytes=0",
             (int(order["admin_id"]), int(order["user_id"])),
         )
+    conn.commit()
     out = dict(conn.execute("SELECT * FROM pay_order WHERE id=?", (order_id,)).fetchone())
     out["apply"] = result
     return out
