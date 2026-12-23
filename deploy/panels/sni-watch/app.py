@@ -879,6 +879,11 @@ label { display:block; font-size:12px; color:var(--mut); margin:12px 0 6px; }
 input { width:100%; padding:11px 12px; border-radius:10px; border:1px solid var(--line); background:#0d1728; color:var(--txt); font-size:15px; }
 button { width:100%; margin-top:18px; padding:12px; border:0; border-radius:11px; background:linear-gradient(180deg,#fb7185,#e11d48); color:#fff; font-weight:700; cursor:pointer; }
 .err { background:#3f1d2a; color:#fecdd3; padding:8px 10px; border-radius:8px; margin-bottom:12px; font-size:13px; }
+@font-face{font-family:Yekan;src:url('/settle/static/IRANYekanX-Medium.woff2') format('woff2');font-display:swap}
+body,input,button{font-family:Yekan,Tahoma,sans-serif;line-height:1.8}
+input{font-size:16px}
+button{background:#10766e}
+h1{color:#65e8d8}
 </style>
 </head>
 <body>
@@ -1051,6 +1056,64 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
   .docs h1 { font-size:18px; }
   .docs pre { font-size:11px; }
 }
+@font-face{font-family:Yekan;src:url('/settle/static/IRANYekanX-Medium.woff2') format('woff2');font-display:swap}
+:root{--bg:#0b1220;--card:#111e31;--line:#263955;--mut:#abbdd5;--side:#101b2c;--acc:#53e0ce}
+body,button,select,input{font-family:Yekan,Tahoma,sans-serif;line-height:1.75}
+[hidden]{display:none!important}
+.brand{color:#65e8d8;font-size:19px}
+.mi,.menu .mi{font-size:15px;padding:13px 15px}
+aside.menu .mi.active,.btn{background:#10766e;color:white;border-color:#228d81}
+button,input,select{min-height:44px;font-size:15px;max-width:100%}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid #62e2d3;outline-offset:3px}
+#page-watch header{position:static;padding:20px;gap:12px}
+#page-watch h1{font-size:22px}
+#page-watch h2{font-size:17px;margin:0 0 12px}
+#page-watch .sub,.hint-box,.mut{font-size:13px;line-height:1.9}
+#page-watch .grid{display:block;max-width:1200px;margin:auto;padding:18px}
+#page-watch .card{padding:20px;border-radius:18px;margin-bottom:16px}
+#status-strip{background:linear-gradient(115deg,#112439,#103431);margin:0 0 14px;padding:18px;border:1px solid #26635c;border-radius:18px;font-size:14px;line-height:2;color:#bfd6db}
+#status-strip.issue{background:#2a2330;border-color:#764551}
+#status-strip b{display:inline-block;font-size:17px}
+.tiles,.health{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.tiles article{padding:16px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.tiles span,.health span{display:block;color:var(--mut);font-size:13px}
+.tiles b{display:block;font-size:24px;color:#eff6ff;margin-top:8px;overflow-wrap:anywhere}
+.tiles article:first-child b{color:#61e5d2}
+.health{margin:0;gap:16px}
+.health b{display:block;margin-top:5px;font-size:16px;overflow-wrap:anywhere}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.section-head a,.quick{color:#65e8d8;text-decoration:none;font-size:14px}
+#watch .item,.hit{padding:16px 4px;overflow-wrap:anywhere;align-items:center}
+#watch .item-actions{max-width:100%;gap:8px}
+#watch .item b,.dom{font-size:15px}
+#watch .pill{padding:5px 10px;font-size:12px}
+.search-row{margin:18px 0 12px}
+#find{direction:rtl;text-align:right}
+#email,.dom{direction:ltr;text-align:left;unicode-bidi:isolate}
+#hits,.hit,.hit>div,.hits-head>*{min-width:0}
+#page-watch .empty{color:var(--mut);padding:30px 8px;line-height:2;text-align:center}
+#page-watch .actions{display:flex;width:auto}
+#page-watch .actions button{width:auto}
+#page-watch .actions form{display:none}
+#watch .item-actions button{min-width:44px}
+@media(max-width:900px){
+ #page-watch .grid{padding:10px 6px}
+ #page-watch header{padding:12px 10px}
+ #page-watch .card,#status-strip{padding:14px;margin-bottom:10px}
+ #page-watch h1{font-size:19px}
+ #page-watch .actions{flex:1 0 100%}
+ #page-watch .actions button{flex:1;font-size:14px}
+ .tiles,.health{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:12px}
+ .tiles article{padding:12px}
+ .tiles b{font-size:21px}
+ .item-actions .pill{min-width:40%}
+ .search-row,.add-row,.hits-head{flex-direction:column;align-items:stretch}
+ .search-row>*,.add-row>*,.hits-head select{width:100%;font-size:16px}
+ .hit .time{display:flex;justify-content:space-between;align-items:center}
+ #watch .item{align-items:stretch}
+ .hit{align-items:stretch}
+}
 </style>
 </head>
 <body>
@@ -1064,7 +1127,9 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
 <div class="menu-backdrop" id="menu-backdrop" hidden></div>
 <aside class="menu" id="side-menu">
   <div class="brand">دیده‌بان<span>کلاینت‌های انتخابی</span></div>
-  <a class="mi" id="nav-watch" href=".">گزارش‌ها</a>
+  <a class="mi" id="nav-watch" href=".">داشبورد</a>
+  <a class="mi" id="nav-clients" href="?view=clients">لیست کاربران</a>
+  <a class="mi" id="nav-events" href="?view=events">گزارش رخدادها</a>
   <a class="mi" id="nav-docs" href="docs">مستندات</a>
   <div class="menu-logout">
     <form method="post" action="logout">
@@ -1079,21 +1144,33 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
 <div id="page-watch">
 <header>
   <div>
-    <h1>گزارش بازدید</h1>
-    <div class="sub">لاگ Xray → تطبیق id/UUID/نام با کلاینت‌های انتخابی → دامنهٔ بزرگسال</div>
+    <h1 id="heading">داشبورد</h1>
+    <div class="sub" id="subtitle">وضعیت دریافت لاگ و جمع‌آوری رخدادها</div>
   </div>
   <div class="actions">
-    <button class="warn" id="pause" type="button">توقف جمع‌آوری</button>
-    <button class="danger" id="clear" type="button">پاکسازی گزارش‌ها</button>
-    <form method="post" action="logout"><button class="ghost" type="submit">خروج</button></form>
+    <button class="ghost" id="reload" type="button">به‌روزرسانی</button>
+    <button class="warn" id="pause" type="button" disabled>توقف جمع‌آوری</button>
   </div>
 </header>
-<div class="banner" id="banner">جمع‌آوری متوقف است؛ لاگ خوانده نمی‌شود تا دوباره شروع کنید.</div>
-<div class="status-strip" id="status-strip">در حال بارگذاری وضعیت…</div>
+<div class="banner" id="banner">ثبت رخدادها متوقف است. انتقال لاگ خام ادامه دارد.</div>
 <div class="grid">
+  <div id="status-strip" class="status-strip">در حال بررسی وضعیت…</div>
+  <div id="overview">
+    <div class="tiles" id="tiles"></div>
+    <section class="card">
+      <div class="section-head"><h2>سلامت جمع‌آوری</h2><a href="?view=clients">مدیریت کاربران ←</a></div>
+      <div class="health" id="health"></div>
+    </section>
+    <section class="card">
+      <div class="section-head"><h2>آخرین رخدادها</h2><a href="?view=events">همهٔ گزارش‌ها ←</a></div>
+      <div id="recent"></div>
+    </section>
+  </div>
+  <div id="clients" hidden>
   <section class="card">
-    <h2>کلاینت‌های تحت نظر</h2>
-    <div class="hint-box">فقط همین لیست مانیتور می‌شود. نام کاربری، UUID یا id عددی را بزنید؛ در لاگ با فیلد <b>email:</b> جور می‌شود. ثبت رخدادها از زمان فعال‌سازی شروع می‌شود.</div>
+    <h2>افزودن کاربر</h2>
+    <div class="sub">نام کاربری، شناسهٔ عددی یا UUID را وارد کنید. ثبت از زمان فعال‌سازی شروع می‌شود.</div>
+    <br>
     <div class="row add-row">
       <input id="email" placeholder="نام کاربری / UUID / id" autocomplete="off">
       <input id="label" placeholder="برچسب نمایشی (اختیاری)" autocomplete="off">
@@ -1101,9 +1178,17 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
     <div class="row" style="margin-top:8px">
       <button class="btn" id="add" type="button">افزودن به دیده‌بان</button>
     </div>
-    <div id="watch"></div>
   </section>
   <section class="card">
+    <h2>کاربران دیده‌بان</h2>
+    <div class="row search-row">
+      <input id="find" type="search" placeholder="جستجوی نام یا شناسه" aria-label="جستجوی کاربر">
+      <select id="state" aria-label="وضعیت پایش"><option value="">همهٔ کاربران</option><option value="on">پایش روشن</option><option value="off">پایش خاموش</option><option value="attention">نیازمند بررسی</option></select>
+    </div>
+    <div id="watch"></div>
+  </section>
+  </div>
+  <section id="events" class="card" hidden>
     <div class="hits-head">
       <div>
         <h2>رویدادهای بزرگسال</h2>
@@ -1115,6 +1200,7 @@ button { border:0; border-radius:9px; padding:11px 12px; cursor:pointer; font-we
     <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:14px auto">
       <button id="prev" class="ghost">قبلی</button><span id="paging"></span><button id="next" class="ghost">بعدی</button>
     </div>
+    <button class="danger" id="clear" type="button" style="width:100%;margin-top:24px">پاک‌سازی همهٔ گزارش‌ها</button>
   </section>
 </div>
 </div>
@@ -1228,6 +1314,7 @@ document.title = isDocs ? 'مستندات دیده‌بان' : 'دیده‌با�
   const backdrop = $('menu-backdrop');
   if (!btn || !menu) return;
   function setOpen(open){
+    btn.setAttribute('aria-expanded',String(!!open));
     menu.classList.toggle('open', !!open);
     document.body.classList.toggle('menu-open', !!open);
     if (backdrop) {
@@ -1235,6 +1322,7 @@ document.title = isDocs ? 'مستندات دیده‌بان' : 'دیده‌با�
       backdrop.classList.toggle('on', !!open);
     }
   }
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')setOpen(false);});
   btn.onclick = () => setOpen(!menu.classList.contains('open'));
   if (backdrop) backdrop.onclick = () => setOpen(false);
   menu.querySelectorAll('a.mi').forEach(a => { a.addEventListener('click', () => setOpen(false)); });
@@ -1242,7 +1330,22 @@ document.title = isDocs ? 'مستندات دیده‌بان' : 'دیده‌با�
 if (isDocs) {
   // docs only
 } else {
-let paused = false;
+const view = new URLSearchParams(location.search).get('view');
+const tab = ['clients','events'].includes(view) ? view : 'overview';
+const fa = n => Number(n||0).toLocaleString('fa-IR');
+for(const k of ['overview','clients','events']){
+  $(k).hidden=k!==tab;
+  $('nav-'+(k==='overview'?'watch':k)).classList.toggle('active',k===tab);
+}
+if(tab!=='overview'){
+  $('heading').textContent=tab==='clients'?'لیست کاربران':'گزارش رخدادها';
+  $('subtitle').textContent=tab==='clients'?'مدیریت کاربران انتخابی و وضعیت پایش':'زمان‌ها به وقت تهران هستند';
+  $('pause').hidden=true;
+}
+let paused=false, clients=[];
+$('find').oninput=$('state').onchange=()=>renderWatch(clients);
+$('reload').onclick=()=>refresh();
+
 const API_BASE = (() => {
   const b = document.querySelector('base');
   if (b && b.href) {
@@ -1289,28 +1392,17 @@ function renderStatus(st){
   if (!el || !st) return;
   const logs = st.logs || [];
   const logOk = logs.some(l => l.exists);
-  const logTxt = logs.length
-    ? logs.map(l => (l.exists ? ('لاگ ' + Math.round((l.size||0)/1048576) + 'MB') : ('لاگ نیست'))).join(' · ')
-    : 'مسیر لاگ تنظیم نشده';
+  const logTxt = logOk ? fa(Math.ceil(logs.reduce((n,l)=>n+(l.size||0),0)/1048576))+' مگابایت' : '—';
   const live = !st.paused && logOk && st.healthy && st.fresh;
-  const last = st.last_line_ts ? ('آخرین خط لاگ: ' + st.last_line_ts+' UTC') : 'هنوز خطی از لاگ خوانده نشده';
-  const match = st.last_match_domain
-    ? ('آخرین ثبت: ' + (st.last_match_label||'') + ' → ' + st.last_match_domain)
-    : 'هنوز رویدادی برای کلاینت‌های این لیست ثبت نشده';
-  const lag = logs.some(l=>l.mtime) ? ' · آخرین تغییر فایل '+new Date(Math.max(...logs.map(l=>l.mtime||0))*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}) : '';
-  el.innerHTML = '<span class="dot '+(live?'':'off')+'"></span>'
-    + '<b>'+(st.paused?'متوقف':!logOk?'فایل لاگ پیدا نشد':!st.healthy?'جمع‌آوری پاسخ نمی‌دهد':!st.fresh?'بیش از ۲ دقیقه بدون لاگ تازه':'لاگ تازه دریافت شد')+'</b>'
-    + ' · ' + (st.watched||0) + ' کلاینت فعال'
-    + ' · فهرست دامنه ' + (st.adult_domains||0)
-    + ' · خطوط ' + (st.lines_ok||0)
-    + ' · hostname بزرگسال در لاگ ' + (st.adult_seen||0)
-    + ' · ثبت برای لیست شما ' + (st.matched||0)
-    + (st.tail_errors ? (' · خطا ' + st.tail_errors) : '')
-    + '<br>' + esc(logTxt) + ' · ' + esc(last) + lag
-    + '<br>' + esc(match);
+  const stamp=Math.max(0,...logs.map(l=>l.mtime||0));
+  const when=stamp?new Date(stamp*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}):'—';
+  el.classList.toggle('issue',!live);
+  const title=st.paused?'ثبت متوقف است':!logOk?'فایل لاگ پیدا نشد':!st.healthy?'جمع‌آوری پاسخ نمی‌دهد':!st.fresh?'بیش از ۲ دقیقه بدون لاگ تازه':'دریافت لاگ فعال است';
+  el.innerHTML='<span class="dot '+(live?'':'off')+'"></span><b>'+title+'</b><br>آخرین تغییر فایل به وقت تهران · '+esc(when);
+  $('health').innerHTML=[['حجم لاگ',logTxt],['خطوط خوانده‌شده',fa(st.lines_ok)],['دامنه‌های فهرست',fa(st.adult_domains)],['خطاهای خواندن',fa(st.tail_errors)]].map(([label,v])=>'<div><span>'+label+'</span><b>'+esc(v)+'</b></div>').join('');
 }
 function applyClients(list){
-  if (Array.isArray(list)) renderWatch(list);
+  if(Array.isArray(list)){clients=list; renderWatch(list);}
 }
 function renderWatch(list){
   const box = $('watch');
@@ -1319,6 +1411,10 @@ function renderWatch(list){
   sel.innerHTML = '<option value="">همه کلاینت‌ها</option>' + list.map(w =>
     `<option value="${esc(w.email)}">${esc(w.label)}</option>`).join('');
   sel.value = cur;
+  const q=$('find').value.trim().toLowerCase(), mode=$('state').value;
+  list=list.filter(w=>[w.label,w.email].join(' ').toLowerCase().includes(q) &&
+    (!mode || (mode==='attention'?w.attention:!!w.enabled===(mode==='on'))));
+  if(!list.length && (q||mode)){box.innerHTML='<div class="empty">کاربری پیدا نشد.</div>';return;}
   if (!list.length){ box.innerHTML = '<div class="empty">هنوز کسی در دیده‌بان نیست.<br><span class="mut">یک نام کاربری اضافه کنید تا فقط همان مانیتور شود.</span></div>'; return; }
   const attn = list.filter(w => w.attention).length;
   const head = attn
@@ -1330,7 +1426,7 @@ function renderWatch(list){
     const toggleTitle = w.enabled ? 'خاموش کردن دیده‌بان' : 'روشن کردن دیده‌بان';
     const toggleIcon = w.enabled ? '⏸' : '▶';
     return `<div class="${rowCls}">
-    <div><b class="${nameCls}">${esc(w.label)}</b></div>
+    <div><b class="${nameCls}">${esc(w.label)}</b><div class="mut"><bdi>${esc(w.email)}</bdi></div></div>
     <div class="item-actions">
       <span class="pill ${esc(w.status_class || 'st-unknown')}">${esc(w.status_label || '?')}</span>
       <span class="pill ${w.enabled?'on':'off'}">${w.enabled?'دیده‌بان روشن':'دیده‌بان خاموش'}</span>
@@ -1341,12 +1437,12 @@ function renderWatch(list){
 }
 function renderHits(rows, stats){
   const days = stats.retention_days || 2;
-  $('stats').textContent = stats.watched + ' کلاینت فعال · ' + stats.today + ' امروز · ' + stats.total + ' در ' + days + ' روز';
+  $('stats').textContent = fa(stats.today)+' رخداد امروز · '+fa(stats.total)+' رخداد در '+fa(days)+' روز';
   page=stats.page||1;
   $('prev').disabled=page===1;
   $('next').disabled=page>=stats.pages;
   $('paging').textContent=page+' از '+stats.pages;
-  $('stats').textContent+=' · '+stats.groups+' گروه رخداد';
+  $('stats').textContent+=' · '+fa(stats.groups)+' گروه رخداد';
   const f = $('filter').value;
   const show = f ? rows.filter(h => h.email === f) : rows;
   if (!show.length){
@@ -1365,11 +1461,15 @@ let page=1, requestId=0;
 async function refresh(){
   const id=++requestId;
   const h=await api('api/hits?page='+page+'&client='+encodeURIComponent($('filter').value));
-  if(!h || id!==requestId) return;
+  if(id!==requestId) return;
+  if(!h){$('status-strip').textContent='به‌روزرسانی ناموفق بود. اطلاعات نمایش‌داده‌شده ممکن است قدیمی باشد.';return;}
+  $('pause').disabled=false;
   setPaused(h.stats.paused);
+  $('tiles').innerHTML=[['رخدادهای امروز',h.stats.today],['پایش روشن',h.stats.watched],['کل کاربران',h.clients.length],['رخدادهای '+fa(h.stats.retention_days||2)+' روز اخیر',h.stats.total]].map(([k,v])=>'<article><span>'+k+'</span><b>'+fa(v)+'</b></article>').join('');
   renderStatus(h.status);
   applyClients(h.clients);
-  renderHits(h.hits, h.stats);
+  renderHits(tab==='overview'?h.hits.slice(0,5):h.hits, h.stats);
+  if(tab==='overview') $('recent').replaceChildren(...$('hits').childNodes);
 }
 $('prev').onclick=()=>{page=Math.max(1,page-1);refresh();};
 $('next').onclick=()=>{page++;refresh();};
@@ -1382,7 +1482,7 @@ $('watch').onclick = async (ev) => {
   btn.disabled = true;
   try {
     if (act === 'del') {
-      if (!confirm('حذف این کلاینت از دیده‌بان؟')) return;
+      if (!confirm('این کاربر و تمام رخدادهای او از دیده‌بان حذف شوند؟')) return;
       const r = await api('api/watchlist/delete', {email});
       if (r && r.clients) { applyClients(r.clients); renderStatus(r.status); }
       else await refresh();
@@ -1408,9 +1508,11 @@ $('add').onclick = async () => {
 };
 $('pause').onclick = async () => {
   const next = !paused;
-  setPaused(next);
+  if(next && !confirm('ثبت رخدادها برای تمام کاربران متوقف شود؟ انتقال لاگ خام ادامه دارد.')) return;
+  $('pause').disabled=true;
   const r = await api('api/collector', {paused: next});
-  if (!r) { setPaused(!next); return; }
+  $('pause').disabled=false;
+  if (!r) return;
   if (typeof r.paused === 'boolean') setPaused(r.paused);
   renderStatus(r.status);
   if (r.clients) applyClients(r.clients);
