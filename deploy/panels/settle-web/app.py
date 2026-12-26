@@ -142,6 +142,9 @@ def _ensure_schema(conn):
     if "debt_toman" not in cols:
         conn.execute("ALTER TABLE seller ADD COLUMN debt_toman INTEGER NOT NULL DEFAULT 0")
     pay.ensure_tables(conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS signup_seller(
+        order_id INTEGER PRIMARY KEY, seller_key TEXT NOT NULL,
+        group_id INTEGER NOT NULL, devices INTEGER NOT NULL)""")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS shop_hidden_item ("
         "admin_id INTEGER NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL, "
@@ -1780,7 +1783,7 @@ def start_scanner() -> None:
 def fulfill_pay_order(order_id: int) -> dict:
     conn = db()
     try:
-        return pay.fulfill_order(conn, order_id)
+        return pay.fulfill_order(conn, order_id, signup_handler=deliver_signup)
     finally:
         conn.close()
 
@@ -1968,6 +1971,77 @@ def create_pay_order_for_user(username: str, plan_id: int) -> dict:
     return {"ok": True, "order": pub, "message": "سفارش ثبت شد؛ دقیقاً همین مبلغ را واریز کنید."}
 
 
+def seller_key(aid):
+    rows = panel_query("SELECT created_at FROM admins WHERE id=?", [aid])
+    if not rows or not _cfg.get("SESSION_SECRET"):
+        raise ValueError("فروشنده پیدا نشد.")
+    return str(aid) + "-" + _sign(f"shop:v1:{aid}:{rows[0]['created_at']}")[:32]
+
+
+def resolve_shop(token):
+    if token == "":
+        return pay.PUBLIC_SIGNUP_ADMIN_ID
+    if isinstance(token, str) and re.fullmatch(r"[1-9][0-9]{0,9}-[a-f0-9]{32}", token):
+        aid = int(token.split("-")[0])
+        if hmac.compare_digest(token, seller_key(aid)) and admin_active(aid):
+            return aid
+    raise ValueError("لینک فروشگاه معتبر نیست یا فروشنده غیرفعال است.")
+
+
+def signup_target(aid, plan):
+    rows = panel_query("""SELECT a.username, a.permission_overrides, r.permissions,
+        r.limits, r.access, g.id AS gid FROM admins a JOIN admin_roles r ON a.role_id=r.id
+        JOIN groups g ON lower(g.name)=lower(a.username)
+        WHERE a.id=? AND a.status='active' AND g.is_disabled=0""", [aid])
+    if len(rows) != 1:
+        raise ValueError("گروه فعال فروشنده پیدا نشد.")
+    row = rows[0]
+    overrides = json.loads(row["permission_overrides"] or "{}") or {}
+    allowed = json.loads(row["permissions"])["users"].get("create")
+    access = json.loads(row["access"])
+    groups = access.get("allowed_group_ids")
+    if (not overrides.get("users", {}).get("create", allowed) or access.get("require_template")
+            or (groups is not None and row["gid"] not in groups)):
+        raise ValueError("این فروشنده مجوز ساخت حساب در گروه خود را ندارد.")
+    limits = json.loads(row["limits"])
+    devices = int(plan["user_count"])
+    size = int(float(plan["gib"]) * pay.GIB)
+    ttl = pay.duration_seconds(plan["days"], plan["hours"])
+    for value, low, high in ((size, "data_limit_min", "data_limit_max"),
+                            (ttl, "expire_min", "expire_max"),
+                            (devices, "min_hwid_per_user", "max_hwid_per_user")):
+        if value <= 0 or value < (limits.get(low) or 0) or value > (limits.get(high) or value):
+            raise ValueError("مشخصات پلن خارج از محدوده مجاز فروشنده است.")
+    if limits.get("max_users") is not None:
+        count = panel_query("SELECT count(*) AS n FROM users WHERE admin_id=?", [aid])[0]["n"]
+        if count >= limits["max_users"]:
+            raise ValueError("ظرفیت فروشنده تکمیل است.")
+    return row["username"], row["gid"], devices
+
+
+def deliver_signup(conn, order, fields):
+    aid = int(order["admin_id"])
+    saved = conn.execute("SELECT * FROM signup_seller WHERE order_id=?", (order["id"],)).fetchone()
+    if not saved or seller_key(aid) != saved["seller_key"]:
+        raise ValueError("هویت فروشنده نیاز به بررسی دارد.")
+    # The claimed order is already counted in held credit.
+    controls.guard(conn, aid, {"gib": 0}, DEFAULT_PRICE, PG_PATH)
+    name, gid, devices = signup_target(aid, {**order, "user_count": saved["devices"]})
+    if gid != saved["group_id"]:
+        raise ValueError("گروه فروشنده تغییر کرده است.")
+    created = pay.create_panel_user(**fields, group_ids=[gid], hwid_limit=devices)
+    uid = int(created["id"])
+    if uid <= 0 or created.get("username") != order["username"]:
+        raise ValueError("شناسه حساب جدید تأیید نشد.")
+    query = urllib.parse.urlencode({"admin_username": name})
+    pay._panel_request("PUT", f"/api/user/by-id/{uid}/set_owner?{query}")
+    if not panel_query("""SELECT u.id FROM users u JOIN users_groups_association g ON g.user_id=u.id
+        WHERE u.id=? AND u.username=? AND u.admin_id=? AND g.groups_id=?""",
+        [uid, order["username"], aid, gid]):
+        raise ValueError("مالکیت حساب جدید تأیید نشد.")
+    return created
+
+
 def public_signup_catalog(admin_id: int | None = None) -> dict:
     aid = int(admin_id or pay.PUBLIC_SIGNUP_ADMIN_ID)
     if aid < 1:
@@ -2030,7 +2104,10 @@ def create_pay_signup_order(
         if not (card.get("card_number") or "").strip():
             raise ValueError("فروشنده هنوز شماره کارت ثبت نکرده است.")
         controls.guard(conn,aid,full,DEFAULT_PRICE,PG_PATH)
+        target = signup_target(aid, full) if aid != pay.PUBLIC_SIGNUP_ADMIN_ID else None
+        identity = seller_key(aid) if target else None
         username = pay.suggest_username(conn, disp, mob)
+        conn.execute("BEGIN IMMEDIATE")
         password = secrets.token_urlsafe(8)
         order = pay.create_order(
             conn,
@@ -2044,6 +2121,9 @@ def create_pay_signup_order(
             is_signup=True,
             signup_password=password,
         )
+        if target:
+            conn.execute("INSERT INTO signup_seller VALUES(?,?,?,?)",
+                         (order["id"], identity, target[1], target[2]))
         conn.commit()
     finally:
         conn.close()
@@ -2056,6 +2136,8 @@ def create_pay_signup_order(
     pub["display_name"] = disp
     pub["mobile"] = mob
     pub["is_signup"] = True
+    if target:
+        pub["receipt"] = _sign(f"signup:{order['id']}:{username}")
     pub["user_count"] = max(1, int(full.get("user_count") or 1))
     return {
         "ok": True,
@@ -2151,7 +2233,7 @@ def shop_payload(admin_id: int) -> dict:
         "can_unlimited": int(admin_id) == pay.UNLIMITED_ADMIN_ID,
         "plans": plans,
         "pending_orders": pending_pub,
-        "pay_url": f"{origin}/pay/",
+        "pay_url": f"/pay/r/{seller_key(admin_id)}",
         # Always include URL so radio preview works; UI only shows it in auto mode.
         "sms_webhook_url": webhook,
         "sms_webhook_token": seller_tok,
@@ -2171,7 +2253,7 @@ def approve_pay_order(order_id: int, *, admin_id: int | None = None) -> dict:
             raise ValueError("این سفارش مال شما نیست.")
         if row.get("status") != "pending":
             raise ValueError("سفارش در انتظار نیست.")
-        out = pay.fulfill_order(conn, order_id)
+        out = pay.fulfill_order(conn, order_id, signup_handler=deliver_signup)
     finally:
         conn.close()
     telegram_notify(
@@ -3518,7 +3600,7 @@ body.ro:not(.plans) #page-shop .plan-panel,
 <header>
   <div>
     <h1>فروش به مشتری</h1>
-    <div class="sub">شماره کارت و پلن‌های تمدید. مشتری از صفحهٔ عمومی /pay/ بدون لاگین خرید می‌کند.</div>
+    <div class="sub">لینک فروش اختصاصی، شماره کارت و پلن‌ها</div>
   </div>
   <div class="actions">
     <form class="logout-form" method="post" action="logout">
@@ -3530,9 +3612,11 @@ body.ro:not(.plans) #page-shop .plan-panel,
 </header>
 <div class="pad">
   <section class="card">
-    <h2>لینک خرید مشتری</h2>
-    <p class="hint">این آدرس را به مشتری بدهید (بدون کلادفلر، روی همان پنل):</p>
-    <code id="shop-pay-url" style="display:block;margin-top:6px;word-break:break-all;background:#0d1728;padding:10px;border-radius:8px;font-size:12px"></code>
+    <h2>لینک اختصاصی خرید اکانت جدید</h2>
+    <p class="hint">این لینک را برای مشتری بفرستید. برای فروش، شماره کارت و حداقل یک پلن فعال لازم است.</p>
+    <p class="hint" id="shop-ready"></p>
+    <button type="button" class="btn" id="copy-shop">کپی لینک فروش</button>
+    <code dir="ltr" id="shop-pay-url" style="display:block;margin-top:6px;word-break:break-all;background:#0d1728;padding:10px;border-radius:8px;font-size:12px"></code>
   </section>
   <section class="card op-only">
     <h2>انتخاب ادمین</h2>
@@ -4378,12 +4462,16 @@ async function loadShop(){
   if (!d) return;
   window._lastShop = d;
   const origin = location.origin;
-  const payPath = location.pathname.replace(/shop\\/?$/, '').replace(/\\/?$/, '/') + '../pay/';
-  let payUrl = origin + '/pay/';
-  try {
-    payUrl = new URL('/pay/', origin).href;
-  } catch (e) {}
-  if ($('shop-pay-url')) $('shop-pay-url').textContent = payUrl;
+  const payUrl = new URL(d.pay_url, origin).href;
+  $('shop-pay-url').textContent = payUrl;
+  const missing = [];
+  if (!(d.card_number || '').trim()) missing.push('شماره کارت را ذخیره کنید');
+  if (!(d.plans || []).some(p => p.active)) missing.push('یک پلن فعال اضافه کنید');
+  $('shop-ready').textContent = missing.length ? missing.join(' و ') + '.' : 'کارت و پلن فعال ثبت شده‌اند.';
+  $('copy-shop').onclick = async () => {
+    try { await navigator.clipboard.writeText(payUrl); flash('لینک کپی شد.', 'ok'); }
+    catch { flash('لینک را از کادر زیر کپی کنید.', 'err'); }
+  };
   if ($('shop-card')) $('shop-card').value = d.card_number || '';
   if ($('shop-card-name')) $('shop-card-name').value = d.card_name || '';
   if ($('shop-suffix-digits')) $('shop-suffix-digits').value = String(d.pay_suffix_digits || 3);
@@ -5303,6 +5391,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _pay_get(self, parsed, path: str) -> None:
         q = parse_qs(parsed.query)
+        if path.startswith("/pay/r/"):
+            try:
+                resolve_shop(path[len("/pay/r/"):].removesuffix("/") or "invalid")
+            except ValueError:
+                self._send(404, "لینک فروشگاه نامعتبر یا غیرفعال است.".encode(), "text/plain; charset=utf-8")
+                return
+            path = "/pay/"
         if path in ("/pay", "/pay/"):
             self._send(200, load_pay_html().encode("utf-8"), "text/html; charset=utf-8")
             return
@@ -5314,8 +5409,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._ok(pay_brand_public())
                 return
             if path == "/pay/api/catalog":
-                aid = as_int((q.get("admin_id") or [str(pay.PUBLIC_SIGNUP_ADMIN_ID)])[0])
-                self._ok(public_signup_catalog(aid if aid >= 1 else None))
+                if "admin_id" in q:
+                    raise ValueError("از لینک اختصاصی فروشنده استفاده کنید.")
+                self._ok(public_signup_catalog(resolve_shop(q.get("shop", [""])[0])))
                 return
             if path == "/pay/api/lookup":
                 uname = (q.get("username") or [""])[0].strip()
@@ -5334,6 +5430,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not order:
                     self._fail("سفارش پیدا نشد.", 404)
                     return
+                if order.get("is_signup") and int(order["admin_id"]) != pay.PUBLIC_SIGNUP_ADMIN_ID:
+                    expected = _sign(f"signup:{oid}:{order['username']}")
+                    if not hmac.compare_digest(q.get("receipt", [""])[0].encode(), expected.encode()):
+                        self._fail("رسید سفارش نامعتبر است.", 403)
+                        return
                 pub = _order_public(order)
                 card = {}
                 conn = db()
@@ -5400,16 +5501,14 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             if path == "/pay/api/signup":
+                if "admin_id" in data:
+                    raise ValueError("از لینک اختصاصی فروشنده استفاده کنید.")
                 self._ok(
                     create_pay_signup_order(
                         mobile=str(data.get("mobile") or ""),
                         name=str(data.get("name") or data.get("display_name") or ""),
                         plan_id=as_int(data.get("plan_id")),
-                        admin_id=(
-                            as_int(data.get("admin_id"))
-                            if data.get("admin_id") not in (None, "")
-                            else None
-                        ),
+                        admin_id=resolve_shop(data.get("shop", "")),
                     )
                 )
                 return

@@ -919,6 +919,7 @@ def create_panel_user(
     days: int,
     hours: int = 0,
     group_ids: list[int] | None = None,
+    hwid_limit: int | None = None,
 ) -> dict:
     """Create a new PasarGuard user after successful signup payment."""
     now = int(time.time())
@@ -936,6 +937,8 @@ def create_panel_user(
         "data_limit_reset_strategy": "no_reset",
         "group_ids": group_ids or [1],
     }
+    if hwid_limit is not None:
+        body["hwid_limit"] = hwid_limit
     return _panel_request("POST", "/api/user", body)
 
 
@@ -944,6 +947,7 @@ def fulfill_order(
     order_id: int,
     *,
     apply: Callable[..., dict] | None = None,
+    signup_handler=None,
 ) -> dict:
     row = conn.execute("SELECT * FROM pay_order WHERE id=?", (order_id,)).fetchone()
     if not row:
@@ -966,7 +970,7 @@ def fulfill_order(
         expire_orders(conn, now)
         raise ValueError("مهلت سفارش گذشته یا در حال پردازش است.")
     try:
-        return _deliver_claim(conn, order_id, order, apply)
+        return _deliver_claim(conn, order_id, order, apply, signup_handler)
     except Exception:
         if conn.in_transaction:
             conn.rollback()
@@ -976,7 +980,7 @@ def fulfill_order(
         raise
 
 
-def _deliver_claim(conn, order_id, order, apply):
+def _deliver_claim(conn, order_id, order, apply, signup_handler):
     created: dict | None = None
     is_signup = bool(int(order.get("is_signup") or 0)) or int(order.get("user_id") or 0) <= 0
     if is_signup:
@@ -987,13 +991,19 @@ def _deliver_claim(conn, order_id, order, apply):
             f"name={order.get('display_name') or '-'}"
         )
         try:
-            created = create_panel_user(
+            fields = dict(
                 username=str(order["username"]),
                 note=note,
                 gib=float(order["gib"]),
                 days=int(order["days"]),
                 hours=int(order.get("hours") or 0),
             )
+            if int(order["admin_id"]) == PUBLIC_SIGNUP_ADMIN_ID:
+                created = create_panel_user(**fields)
+            elif signup_handler:
+                created = signup_handler(conn, order, fields)
+            else:
+                raise ValueError("تأیید مالک فروشگاه لازم است.")
         except Exception as e:  # noqa: BLE001
             conn.execute(
                 "UPDATE pay_order SET detail=? WHERE id=?",

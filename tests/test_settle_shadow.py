@@ -275,3 +275,61 @@ def test_credit_opt_in_reservations_and_switch_off(shop,monkeypatch):
     c.refresh(db,shop.PG_PATH,2500,p)
     c.guard(db,6,{"gib":1000},2500,shop.PG_PATH)
     db.close()
+
+@pytest.mark.parametrize("ownership_ok", [True, False])
+def test_signed_store_signup(shop, monkeypatch, ownership_ok):
+    shop._cfg["SESSION_SECRET"] = "fixture"
+    pg = sqlite3.connect(shop.PG_PATH)
+    pg.executescript("""
+        ALTER TABLE admins ADD COLUMN created_at TEXT;
+        ALTER TABLE admins ADD COLUMN role_id INTEGER;
+        ALTER TABLE admins ADD COLUMN permission_overrides TEXT;
+        INSERT INTO admins VALUES(2,'agent2','active','2025',3,'{}');
+        CREATE TABLE groups(id,name,is_disabled);
+        INSERT INTO groups VALUES(7,'agent2',0);
+        CREATE TABLE users_groups_association(user_id,groups_id);
+        CREATE TABLE admin_roles(id,permissions,limits,access);
+        INSERT INTO admin_roles VALUES(3,'{"users":{"create":true}}','{}','{"allowed_group_ids":[7]}');
+    """)
+    db = shop.db()
+    db.execute("INSERT INTO seller(admin_id,price,debt_toman,card_number) VALUES(2,2500,870,'1234')")
+    token = shop.seller_key(2)
+    assert shop.resolve_shop(token) == 2
+    assert shop.resolve_shop("") == 1
+    with pytest.raises(ValueError):
+        shop.resolve_shop("1-" + token.split("-")[1])
+    plans = [shop.pay.add_plan(db, admin_id=i, title="trial", gib=5, days=30,
+                              price_toman=30000, user_count=2) for i in (1, 2)]
+    monkeypatch.setattr(shop.pay, "panel_username_taken", lambda u: False)
+    def buy(plan):
+        return shop.create_pay_signup_order(mobile="09120000000", name="example",
+                                            plan_id=plan["id"], admin_id=2)["order"]
+    with pytest.raises(ValueError):
+        buy(plans[0])
+    order = buy(plans[1])
+    assert order["card_number"] == "1234" and order["receipt"]
+    calls = []
+    def request(method, path, body=None):
+        calls.append(method)
+        if method == "POST":
+            assert body["group_ids"] == [7] and body["hwid_limit"] == 2
+            pg.execute("INSERT INTO users(id,username,admin_id) VALUES(9,?,1)", (body["username"],))
+            pg.execute("INSERT INTO users_groups_association VALUES(9,7)")
+            pg.commit()
+            return dict(body, id=9)
+        assert path == "/api/user/by-id/9/set_owner?admin_username=agent2"
+        if ownership_ok:
+            pg.execute("UPDATE users SET admin_id=2 WHERE id=9")
+            pg.commit()
+    monkeypatch.setattr(shop.pay, "_panel_request", request)
+    if ownership_ok:
+        for _ in range(2):
+            assert shop.fulfill_pay_order(order["id"])["status"] == "paid"
+    else:
+        with pytest.raises(ValueError):
+            shop.fulfill_pay_order(order["id"])
+        assert shop.pay.get_order(db, order["id"])["status"] == "review"
+    assert calls == ["POST", "PUT"]
+    assert db.execute("SELECT debt_toman FROM seller WHERE admin_id=2").fetchone()[0] == 870
+    db.close()
+    pg.close()
