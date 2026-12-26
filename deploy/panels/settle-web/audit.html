@@ -10,16 +10,25 @@ section,article{background:#101f33;border:1px solid #253d56;border-radius:16px;p
 #cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}article{margin:0}b{display:block;color:#62e1c4;font-size:21px}
 button,input,select{font:inherit;background:#1a304a;border:1px solid #37526e;color:inherit;padding:7px 13px;border-radius:10px;max-width:100%}button{cursor:pointer}button:hover{background:#226765}
 .scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:10px;text-align:right;border-bottom:1px solid #263d57}th{color:#91badc;font-weight:normal}
-#issues td:nth-child(3),#error{color:#ffc979}progress{accent-color:#20c6ae;width:100px}#pages{margin:10px}
+:is(#issues,#history) td:nth-child(3),#error{color:#ffc979}progress{accent-color:#20c6ae;width:100px}#pages{margin:10px}
 @media(max-width:600px){body{padding:12px}section,article{padding:12px}#cards{grid-template-columns:1fr 1fr}b{font-size:17px}td,th{padding:8px}input{width:100%}}
 @media print{body{color:black;background:white;font-size:10px}header,section:not(:last-of-type),#cards,#error,.tools,button,#pages{display:none}section{background:white;border:none}td,th{padding:3px;color:black}small,p{color:black}.scroll{overflow:visible}}
-</style>
+@media(max-width:720px){
+ :is(#issues,#history) table,:is(#issues,#history) tbody,:is(#issues,#history) td{display:block;white-space:normal;overflow-wrap:anywhere;width:auto}
+ :is(#issues,#history) tr{display:grid;grid-template-columns:1fr 1fr;padding:8px 0;border-bottom:1px solid #334661}
+ :is(#issues,#history) tr:first-child{display:none}
+ :is(#issues,#history) td{border:0;padding:5px;min-width:0}
+ :is(#issues,#history) td:nth-child(n+3){grid-column:1/-1}
+ :is(#issues,#history) td:before{content:attr(data-label);display:block;font-size:12px;color:#91badc}
+}
+#history td:last-child{white-space:pre-line;line-height:2;min-width:0}</style>
 <header><div><a href="./">بازگشت به تسویه</a><h1>دفتر موازی فروش</h1></div><button id="refresh">به‌روزرسانی</button></header>
 <p>فقط برای تطبیق · مبالغ به تومان · تاریخ به وقت تهران · مانده و تسویهٔ رسمی تغییر نمی‌کند.</p>
 <div id="error" role="alert"></div><small id="date"></small><div id="cards"></div>
 <section><h2 id="ititle">نیازمند بررسی</h2>
 <p>اختلاف مثبت یعنی برآورد دفتر فعلی بیشتر است. تغییر دستی حجم، بخشودگی و فاصلهٔ ثبت پرداخت تا تسویه می‌توانند اختلاف ایجاد کنند. هیچ مبلغی را صرفاً بر این مبنا اصلاح نکنید.</p>
 <div class="scroll" id="issues"></div></section>
+<section><h2>تطبیق تغییرات حساب</h2><p>زمان مشاهده و تغییر سقف به گیگابایت · مبالغ احتمالی با نرخ فعلی محاسبه شده‌اند. تطبیق عملیات به‌تنهایی دریافت وجه را ثابت نمی‌کند.</p><div class="scroll" id="history"></div></section>
 <section><h2>اسناد اصلاحی</h2><p>مبلغ اصلاح از فروش کسر می‌شود. دریافتی اولیه، سفارش مشتری و بدهی نماینده دست‌نخورده می‌مانند.</p><div class="scroll" id="changes"></div></section>
 <section><h2>بررسی تغییر حساب</h2><p>فقط در دفتر موازی ثبت می‌شود. برای هر تغییر یک بار تصمیم بگیرید. نرخ و مبلغ فروش را از روی رسید بررسی کنید.</p>
 <form class="tools" id="review">
@@ -45,7 +54,7 @@ function table(id,headers,rows){
  const t=document.createElement('table');
  for(const [i,row] of [headers,...rows].entries()){
   const tr=t.insertRow();
-  for(const v of row){const cell=document.createElement(i?'td':'th');cell.textContent=fmt(v);tr.append(cell)}
+  for(const v of row){const cell=document.createElement(i?'td':'th');if(i)cell.dataset.label=headers[tr.cells.length];cell.textContent=fmt(v);tr.append(cell)}
  }
  el(id).replaceChildren(rows.length?t:'موردی پیدا نشد');
 }
@@ -103,6 +112,13 @@ async function load(){
   for(const [title,value] of [['فروش آنلاین این ماه',a.sales],['تعداد خرید',a.count],['وصولی تسویه',a.received],['هزینه ثبت‌شده',a.costs]]){
    const box=document.createElement('article'),v=document.createElement('b');v.textContent=fmt(value);box.append(title,v);el('cards').append(box)
   }
+  const groups=new Map(),volume=v=>v==null?'نامشخص':v===0?'نامحدود':fmt(v/1073741824);
+  for(const r of d.history||[]){
+   const key=JSON.stringify([r.admin,r.uid,r.name,r.born]);
+   if(!groups.has(key))groups.set(key,[name(r.admin),r.name+' · '+fmt(r.uid),[]]);
+   groups.get(key)[2].push(stamp(r.observed)+' · از '+volume(r.before)+' به '+volume(r.after)+' · '+r.reason+' · '+r.state+(r.risk==null?'':' · احتمال کسری '+fmt(r.risk)+' تومان'));
+  }
+  table('history',['نماینده','مشتری','شرح تغییر و نتیجه'],Array.from(groups.values(),([a,u,events])=>[a,u,events.join('\n')]));
   el('ititle').textContent='نیازمند بررسی · '+fmt(d.issues.length);
   table('issues',['نماینده','شناسه مشتری','موضوع','مقدار یا شناسه'],d.issues.map(([id,...r])=>[name(id),...r]));
   table('months',['ماه','سفارش','فروش آنلاین','فروش دستی','وصولی','هزینه','خالص وصولی'],Object.keys(d.monthly).sort().reverse().map(k=>{const m=d.monthly[k];return [k,m.count,m.sales,m.manual,m.received,m.costs,m.received+m.manual-m.costs]}));

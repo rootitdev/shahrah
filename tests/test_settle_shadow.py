@@ -333,3 +333,25 @@ def test_signed_store_signup(shop, monkeypatch, ownership_ok):
     assert db.execute("SELECT debt_toman FROM seller WHERE admin_id=2").fetchone()[0] == 870
     db.close()
     pg.close()
+
+
+def test_shadow_matches_only_exact_additions(shop):
+    def sync():
+        return shop.shadow_sales.sync(shop._cfg["DB_PATH"], shop.PG_PATH, 2500)
+
+    sync()
+    with shop.db() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS customer_actions(aid,request,digest,username,action,amount,status,stamp)")
+        db.execute("INSERT INTO customer_actions(aid,request,digest,username,action,amount,status,stamp) "
+                   "VALUES(1,'req','digest','test','add',5000,'done',?)", (time.time(),))
+    with sqlite3.connect(shop.PG_PATH) as panel:
+        panel.execute("UPDATE users SET data_limit=9*1073741824")
+    result = sync()
+    assert not result["pending"] and "/settle/" in result["history"][0]["state"]
+    with sqlite3.connect(shop.PG_PATH) as panel:
+        panel.execute("UPDATE users SET data_limit=11*1073741824")
+    assert len(sync()["pending"]) == 1
+    with sqlite3.connect(shop.PG_PATH) as panel:
+        panel.execute("UPDATE users SET data_limit=NULL")
+    result = sync()
+    assert len(result["pending"]) == 2 and result["history"][0]["after"] == 0

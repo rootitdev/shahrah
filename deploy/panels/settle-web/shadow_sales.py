@@ -90,6 +90,7 @@ def report(src, panel, sales, rates, default_price, now, orders, out):
         waivers[w["admin_id"], w["user_id"]].append(w)
     first = {(a,u):t for a,u,t in src.execute("SELECT admin_id,user_id,first_seen FROM user_track")}
     paid = {}
+    by_user = defaultdict(list)
     for r in sales:
         aid, uid = key = (r["admin_id"],r["user_id"])
         ym = ledger.ym_from_ts(r["paid_ts"])
@@ -100,6 +101,7 @@ def report(src, panel, sales, rates, default_price, now, orders, out):
             issues.append([aid, uid, "تغییر یا حذف سفارش ثبت‌شده", r["id"]])
         entry = dict(r)
         records.append(entry)
+        by_user[aid, uid, r["username"]].append(entry)
         birth = identities[key][5] if key in identities else None
         if birth and birth > r["paid_ts"] + 1:
             entry["state"] = "نسل قبلی حساب"
@@ -142,14 +144,82 @@ def report(src, panel, sales, rates, default_price, now, orders, out):
                 reason = "کاهش سقف نسبت به سابقه"
             out.execute("INSERT INTO observations(admin,uid,born,name,volume,observed,reason) "
                         "VALUES(?,?,?,?,?,?,?)", (aid,uid,born,name,limit,now,reason))
-    pending, reviewed = [], []
+    documents = defaultdict(list)
+    for aid, uid, name, ts, cap in src.execute(
+            "SELECT s.admin_id,i.user_id,i.username,s.ts,i.new_limit FROM settlement_item i "
+            "JOIN settlement s ON s.id=i.settlement_id ORDER BY s.ts"):
+        documents[aid, uid, name].append((ts, cap))
+    actions = defaultdict(list)
+    if src.execute("SELECT 1 FROM sqlite_master WHERE name='customer_actions'").fetchone():
+        for aid, name, op, amount, status, ts in src.execute(
+                "SELECT aid,username,action,amount,status,stamp FROM customer_actions ORDER BY stamp"):
+            if status == "done":
+                actions[aid, name].append((ts, op, amount))
+            else:
+                issues.append([aid, name, "عملیات ناتمام پنل", status])
+    pending, reviewed, history = [], [], []
+    last = {}
     for row in out.execute("""SELECT o.*,r.kind,r.note,r.amount,r.ts FROM observations o
-            LEFT JOIN reviews r ON r.event=o.id WHERE o.reason!='' ORDER BY o.id DESC"""):
+            LEFT JOIN reviews r ON r.event=o.id ORDER BY o.id"""):
+        aid, uid, name = row["admin"], row["uid"], row["name"]
+        k = aid, uid
+        prior = last.get(k)
+        last[k] = row
+        if not row["reason"] and not prior:
+            continue
+        cap = row["volume"]
+        live_user = identities.get(k)
+        same = live_user and tuple(live_user[3:5]) == (name, row["born"])
+        birth = (live_user[5] or 0) if same else 0
+        high, billed = tracks.get(k, (0, 0))
+        rate = rates.get(aid, default_price)
+        before = prior["volume"] if prior else None
+        start = prior["observed"] if prior else 0
+        identity = bool(prior and (name, row["born"]) != (prior["name"], prior["born"]))
+        delta = cap if identity or not prior else cap - before
+        ops = [(op, cost) for ts, op, cost in actions[aid, name]
+               if start < ts <= row["observed"] and ts >= int(birth)]
+        online = [r for r in by_user[aid, uid, name] if start < r["paid_ts"] <= row["observed"]
+                  and r["paid_ts"] >= birth - 1]
+        docs = [v for ts, v in documents[aid, uid, name] if ts >= max(start, birth - 1)]
+        old = [w for w in waivers[k] if w["decided_ts"] < birth and w["username"] != name]
+        state, risk = "", None
+        reason = row["reason"] or "تغییر حجم هم‌زمان با سفارش"
         if row["kind"]:
             reviewed.append(dict(row))
-        else:
+            state = "بررسی دستی"
+        elif same and old and billed and cap and not docs:
+            reason = "بخشودگی حساب قبلی " + old[-1]["username"] + " · احتمال جاافتادن بدهی"
+            risk = round(min(cap, billed) * rate / GIB)
+        elif same and not cap and (before or high):
+            reason = "تبدیل سقف حجمی به نامحدود · بررسی مجوز و مبلغ"
+            if before is None:
+                before = high
+        elif ops and not online and rate and cap and (
+                (len(ops) == 1 and ops[0][0] in ("create", "renew")
+                 and (not identity or ops[0][0] == "create") and ops[0][1] == round(cap * rate / GIB))
+                or (not identity and prior and delta > 0 and all(op == "add" for op, _ in ops)
+                    and sum(cost for _, cost in ops) == round(delta * rate / GIB))):
+            state = "تطبیق زمانی و مبلغ /settle/ · " + {"add":"افزایش", "renew":"تمدید", "create":"ساخت"}[ops[0][0]]
+        elif online and not ops and delta > 0 and not identity and sum(round(r["gib"]*GIB) for r in online) == delta:
+            state = "تطبیق حجم /pay/"
+        elif not ops and not online and same and cap and cap in docs and not identity:
+            state = "سند تسویه با همین نام و سقف"
+        elif not ops and not online and same and prior and not identity and delta > 0 and (
+                high >= cap and billed <= before and not old and first.get(k, now)+2 >= birth):
+            state = "افزایش بدون سفارش · در محاسبه بدهی باز"
+        elif same and not prior and not cap and not billed and not high and not old:
+            state = "نامحدود · بدون سابقه حجم قابل محاسبه"
+        elif same and not prior and billed == high and billed in docs and 0 < cap < high:
+            state = "کاهش سقف پس از تسویه"
+        if not state:
             pending.append(dict(row))
-            issues.append([row["admin"],row["uid"],row["reason"],row["name"]])
+            issues.append([aid, uid, reason, name + (f" · {risk:,} تومان احتمالی" if risk is not None else "")])
+        history.append(dict(admin=aid, uid=uid, name=name, born=row["born"], observed=row["observed"],
+                            before=before, after=cap, reason=reason, state=state or "بررسی شود", risk=risk))
+    history.reverse()
+    pending.reverse()
+    reviewed.reverse()
     for k, volume in outstanding.items():
         if not volume:
             continue
@@ -186,7 +256,7 @@ def report(src, panel, sales, rates, default_price, now, orders, out):
         agents[aid].update(name=names.get(aid, str(aid)), debt=debt.get(aid,0))
     return dict(asof=now, month=current, monthly=monthly, agents=agents,
                 issues=issues, orders=records, payments=payments, pending=pending,
-                reviewed=reviewed, corrections=corrections)
+                history=history, reviewed=reviewed, corrections=corrections)
 
 
 def start(path, panel, price):
