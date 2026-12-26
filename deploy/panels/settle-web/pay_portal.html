@@ -18,12 +18,7 @@
 }
 *{box-sizing:border-box}
 body{margin:0;font-family:'IRANYekanX',Tahoma,Verdana,sans-serif;background:radial-gradient(1000px 480px at 90% -10%,#1e3a5f 0%,var(--bg) 55%);color:var(--txt);min-height:100vh}
-.top{background:#060b14;color:#e8eefc;padding:12px 16px;font-size:13px;border-bottom:1px solid var(--line)}
-.top b{font-weight:500}
 .wrap{max-width:720px;margin:0 auto;padding:18px 14px 40px}
-.hero{margin:14px 0 18px}
-.hero h1{margin:0;font-size:22px;font-weight:500;line-height:1.6}
-.hero p{display:none}
 /* author display:* must not override HTML hidden after login */
 [hidden]{display:none!important}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 10px 28px #0005}
@@ -51,10 +46,6 @@ input::placeholder{color:#64748b}
 .flash{padding:10px;border-radius:10px;margin-bottom:12px;display:none}
 .flash.on{display:block}.flash.ok{background:#052e1c;color:#6ee7b7;border:1px solid #065f46}.flash.err{background:#3f1219;color:#fecdd3;border:1px solid #7f1d1d}
 .sub{color:var(--mut);font-size:13px;margin:0 0 14px;line-height:1.7}
-.contact{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--mut);line-height:1.8}
-.contact a{color:#93c5fd;text-decoration:none}
-.contact.hidden{display:none}
-.foot{margin-top:20px;text-align:center;font-size:11px;color:#64748b}
 .pay-box{display:grid;gap:12px}
 .pay-amt-box{background:var(--soft);border:1px solid #1e3a5f;border-radius:12px;padding:14px 14px 12px;text-align:center}
 .pay-amt-box .lbl{font-size:12px;color:var(--mut);margin-bottom:4px}
@@ -109,12 +100,7 @@ color-scheme:dark;
 </style>
 </head>
 <body>
-<div class="top" id="top-bar">سامانه جامع فروش تجهیزات لپ تاپ</div>
 <div class="wrap">
-  <div class="hero" id="shop-hero">
-    <h1 id="hero-title">سامانه جامع فروش تجهیزات لپ تاپ</h1>
-  </div>
-
   <div class="flash" id="flash"></div>
 
   <div class="card" id="step-search">
@@ -124,7 +110,6 @@ color-scheme:dark;
     </div>
     <div id="box-login">
       <h2 style="margin:0 0 8px;font-size:16px;font-weight:500">ورود</h2>
-      <p class="sub" id="slogan" hidden>سامانه جامع فروش تجهیزات لپ تاپ</p>
       <label>نام کاربری</label>
       <input id="uname" autocomplete="username" placeholder="نام کاربری">
       <label>رمز عبور</label>
@@ -201,8 +186,6 @@ color-scheme:dark;
     </div>
   </div>
 
-  <div class="contact hidden" id="contact"></div>
-  <div class="foot">© سامانه جامع فروش تجهیزات لپ تاپ</div>
 </div>
 
 <div class="sub-modal" id="sub-modal" hidden>
@@ -344,38 +327,11 @@ function showSubModal(o){
     ? ('پرداخت تأیید شد. اکانت «' + uname + '» ساخته شد.')
     : 'پرداخت تأیید شد.','ok');
 }
-function applyContact(u){
-  const bits = [];
-  if (u && u.telegram_channel){
-    const ch = u.telegram_channel;
-    const href = ch.startsWith('http') ? ch : ('https://t.me/' + ch.replace(/^@/,''));
-    bits.push('کانال: <a href="'+esc(href)+'" target="_blank" rel="noopener">'+esc(ch)+'</a>');
-  }
-  if (u && u.support_phone) bits.push('پشتیبانی: <a href="tel:'+esc(u.support_phone)+'">'+esc(u.support_phone)+'</a>');
-  if (u && u.support_telegram){
-    const tg = u.support_telegram;
-    const href = tg.startsWith('http') ? tg : ('https://t.me/' + tg.replace(/^@/,''));
-    bits.push('تلگرام: <a href="'+esc(href)+'" target="_blank" rel="noopener">'+esc(tg)+'</a>');
-  }
-  const box = $('contact');
-  if (bits.length){ box.innerHTML = bits.join('<br>'); box.classList.remove('hidden'); }
-  else { box.innerHTML=''; box.classList.add('hidden'); }
-}
 function applyPublicBrand(b){
   if (!b) return;
   state.brand = b;
-  const fixed = 'سامانه جامع فروش تجهیزات لپ تاپ';
-  $('top-bar').textContent = fixed;
-  $('hero-title').textContent = fixed;
-  document.title = fixed;
-  const meta = document.querySelector('meta[name="description"]');
-  if (meta) meta.setAttribute('content', fixed);
   if (b.welcome_title) $('welcome-title').textContent = b.welcome_title;
   if (b.welcome_body) $('welcome-body').textContent = b.welcome_body;
-  applyContact({
-    support_phone: b.support_phone,
-    support_telegram: b.support_telegram,
-  });
 }
 function applyWelcome(u){
   const title = (u && u.welcome_title) || (state.brand && state.brand.welcome_title) || '';
@@ -399,9 +355,6 @@ async function api(path, body){
   return data;
 }
 function show(step){
-  const logged = step === 'user' || step === 'pay';
-  $('top-bar').hidden = logged;
-  if ($('shop-hero')) $('shop-hero').hidden = logged;
   $('step-search').hidden = step !== 'search';
   $('step-user').hidden = step !== 'user' && step !== 'pay';
   $('step-pay').hidden = step !== 'pay';
@@ -412,7 +365,6 @@ function show(step){
 function renderUser(u){
   state.user = u;
   applyWelcome(u);
-  applyContact(u);
   $('u-name').textContent = u.username;
   $('u-meta').textContent = 'وضعیت حساب: ' + (u.status||'—');
   $('u-stats').innerHTML = 'سقف: <b>'+esc(u.limit_h)+'</b> | مصرف: <b>'+esc(u.used_h)+'</b>';
