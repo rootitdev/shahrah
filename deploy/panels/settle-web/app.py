@@ -5252,7 +5252,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._fail(str(e), 500)
             return
-        if path in ("/mobile.webmanifest","/icon192.png","/icon512.png","/worker.js"):
+        if path in ("/manager-102.apk","/mobile.webmanifest","/icon192.png","/icon512.png","/worker.js"):
             owner_mobile.get(self,path,sess,_sign("install-manifest-v2"))
             return
         if path in PAGES:

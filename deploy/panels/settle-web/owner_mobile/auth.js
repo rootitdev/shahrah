@@ -9,7 +9,15 @@ async function ownerKey(register,password){
  const action=register?'register':'login';
  const options=await mobilePost(action+'/options',{password});
  const publicKey=register?PublicKeyCredential.parseCreationOptionsFromJSON(options):PublicKeyCredential.parseRequestOptionsFromJSON(options);
- const credential=await navigator.credentials[register?'create':'get']({publicKey});
+ let credential;
+ try{credential=await navigator.credentials[register?'create':'get']({publicKey})}
+ catch(error){
+  if(register && error.name==='InvalidStateError'){
+   localStorage.setItem('settle-key-ready','1');
+   throw Error('کلید ورود قبلاً ثبت شده است. در صفحه ورود، «ورود با قفل گوشی» را انتخاب کنید.');
+  }
+  throw error;
+ }
  await mobilePost(action+'/verify',{password,credential:credential.toJSON()});
  if(register)localStorage.setItem('settle-key-ready','1');
  else location.replace('/settle/');

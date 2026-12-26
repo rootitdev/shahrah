@@ -18,29 +18,68 @@
  #dock [aria-current]{color:#55ebc9}
  body.menu-open #dock{display:none}
 }
+@media(max-width:720px){
+ #costs-box table,#costs-box tbody{display:block;width:100%;min-width:0}
+ #costs-box thead{display:none}
+ #costs-box tbody{display:grid;gap:12px}
+ #costs-box tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 6px;padding:13px;border:1px solid #293d59;border-radius:15px;background:#0d192b;min-width:0;align-items:center}
+ #costs-box tbody td{display:block;white-space:normal;overflow-wrap:anywhere;border:0;padding:0;min-width:0;text-align:right;font-size:14px;line-height:1.75}
+ #costs-box td:first-child{font-weight:700;color:#e3efff}
+ #costs-box td:first-child .mut{display:none}
+ #costs-box tbody td.num{font-size:15px;color:#67e5c4;font-weight:700;text-align:left}
+ #costs-box td.num:after{content:" تومان";font-size:11px}
+ #costs-box tbody td:nth-child(3){grid-column:1/-1;color:#c3d2e8}
+ #costs-box td:nth-child(3):empty{display:none}
+ #costs-box tbody td:last-child{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:10px;border-top:1px solid #283951}
+ #costs-box td button{width:100%;margin:0;min-height:44px;font-size:14px}
+ #costs-box .cost-del{background:#3a1c29;color:#ffaea9;border:1px solid #73303e}
+ #costs-box .cost-edit{background:#1b334d;border:1px solid #385476;color:#e0eeff}
+}
+body.op #monthly-box summary{cursor:pointer;background:#172a40;color:#65e8d0;padding:12px;border-radius:12px;font-weight:bold}
+@media(max-width:720px){
+ body.op #page-admin .actions,body.op #kpi,body.op #network-kpi,body.op #monthly-box .kpi,body.op #manual-sale-card .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px;align-items:end}
+ body.op #manual-sale-card .row{display:grid!important}
+ body.op #page-admin .actions :is(button,a.ghost),body.op #manual-sale-card .btn{font-size:13px;padding:8px 3px;border-radius:12px;min-height:44px;text-align:center;line-height:1.55}
+ body.op #page-admin .actions label.hint,body.op #manual-sale-card label.hint{display:block;min-width:0;font-size:12px;line-height:1.7}
+ body.op #page-admin .actions label.hint:has(#paid){display:block!important;grid-column:1;grid-row:4}
+ body.op #page-admin #charge{grid-column:2;grid-row:4}
+ body.op #page-admin .actions :is(input,select),body.op #manual-sale-card :is(input,select){display:block;width:100%!important;min-width:0;max-width:100%;height:44px;margin:4px 0 0;background:#0b1525;color:#edf5ff;border:1px solid #334963;border-radius:10px;font:inherit;font-size:15px;padding:6px 9px;box-sizing:border-box}
+ body.op #manual-sale-card .btn{grid-column:1/-1;width:100%}
+ body.op #manual-sale-card p.hint{font-size:12px;line-height:1.9}
+ body.op #kpi>div,body.op #monthly-box .kpi>div{align-self:stretch;padding:10px}
+ body.op #hist :is(table,tbody){display:block;width:100%;min-width:0}
+ body.op #hist thead{display:none}
+ body.op #hist tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #31425a;padding:10px;border-radius:12px;margin:10px 0;background:#0d192a}
+ body.op #hist tbody tr td{display:block!important;white-space:normal;overflow-wrap:anywhere;min-width:0;border:0;padding:2px;font-size:12px}
+ body.op #hist td:last-child{grid-column:1/-1;line-height:1.8}
+ body.op #hist td:nth-child(4){color:#60e9ce;font-weight:bold}
+ body.op #hist td:nth-child(4):before{content:"دریافتی "}
+ body.op #hist td:nth-child(5):before{content:"تعداد "}
+ body.op #monthly-box details .item{flex-direction:row;align-items:center;font-size:13px}
+}
+@media(max-width:720px){
+ body.op #page-admin .actions #price-wrap{grid-column:1;grid-row:1}
+ body.op #page-admin .actions #save-price{grid-column:2;grid-row:1;height:44px}
+ body.op #page-admin .actions #baseline{grid-column:1/-1}
+ body.op #admins .item b{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+ body.op #admins .item{font-size:13px;line-height:1.65;padding-block:9px}
+ body.op #admins .mut{font-size:12px!important;line-height:1.8}
+ body.op #admins .pill{font-size:11px;padding:2px 6px}
+ body.op #admins .agency-parent{font:inherit;font-size:13px;background:#0d192a;color:#e3efff;border:1px solid #334963;border-radius:9px;min-height:40px;min-width:0;max-width:100%}
+ body.op #admins .agency-save{min-height:40px}
+}
+#side-menu .platforms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0 14px}
+#side-menu .platforms>*{display:grid;justify-items:center;gap:4px;padding:12px 3px;border:1px solid #285953;border-radius:15px;background:#103331;color:#71f1ce;text-decoration:none;font:inherit;font-size:13px;cursor:pointer}
+#side-menu .platforms button{background:#182941;border-color:#354d70;color:#deebff}
+.platforms svg{width:26px;height:26px;fill:currentColor}
+.platforms small{font-size:11px;color:#cfdae8}
+#mobileContent ol{text-align:right;line-height:2;padding-inline-start:24px}
 </style>
 <script defer src="/settle/static/qrcode.min.js"></script>
 <script>
 /*AUTH*/
-let installEvent;
-function offerInstall(){
- const menu=document.getElementById('side-menu');
- if(menu&&/iPhone|iPad|iPod/.test(navigator.userAgent)&&!navigator.standalone&&!document.getElementById('iosHint')){
-  const hint=document.createElement('button');hint.id='iosHint';hint.className='mi';hint.textContent='راهنمای نصب روی آیفون';
-  hint.onclick=()=>alert('در Safari روی اشتراک‌گذاری بزنید و Add to Home Screen را انتخاب کنید.');menu.prepend(hint);
- }
- if(!menu||!installEvent||document.getElementById('installOwner'))return;
- const install=document.createElement('button');
- install.id='installOwner';install.className='mi';install.textContent='نصب تسویه شاهراه';
- install.style.color='#55ebc9';
- install.onclick=async()=>{await installEvent.prompt();installEvent=null;install.remove()};
- menu.prepend(install);
-}
-window.addEventListener('beforeinstallprompt',event=>{
- event.preventDefault();installEvent=event;offerInstall();
-});
 window.addEventListener('DOMContentLoaded',()=>{
- offerInstall();
+
  const el=id=>document.getElementById(id);
  document.body.insertAdjacentHTML('beforeend',`<div id="offline" role="status" hidden>ارتباط اینترنت قطع است</div>
  <nav id="dock"></nav><dialog id="mobileDialog"><button id="mobileClose">بستن</button><h3 id="mobileTitle"></h3><div id="mobileContent"></div></dialog>`);
@@ -83,7 +122,33 @@ window.addEventListener('DOMContentLoaded',()=>{
   b.onclick=async()=>{try{await action()}catch(e){if(e.name!=='AbortError')alert(e.message)}};
   parent.append(b);return b;
  }
+ if(!matchMedia('(display-mode: standalone)').matches && !navigator.standalone){
+  const cards=document.createElement('div');
+  cards.className='platforms';
+  cards.innerHTML=`<a href="/settle/manager-102.apk" download="Shahrah-Manager-1.0.2.apk">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18a10 10 0 0 1 20 0Z"/><path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M7 10 4 5m13 5 3-5"/><g fill="#103331"><circle cx="8" cy="14" r="1.2"/><circle cx="16" cy="14" r="1.2"/></g></svg>
+   <b>اندروید</b><small>دانلود APK · ۱.۰.۲</small></a>
+   <button type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 1q0 5-5 5 0-4 5-5M20 8q-5 4 1 9c-4 9-6 4-9 4s-5 5-9-5C1 9 6 5 10 7q2 1 4 0 4-2 6 1"/></svg><b>iOS</b><small>راهنمای نصب PWA</small></button>`;
+  cards.querySelector('button').onclick=()=>{
+   originalMenu(false);
+   if(history.state?.mobileMenu)history.replaceState(null,'');
+   open('نصب شاهراه روی آیفون');
+   box.innerHTML=`<ol><li>پنل را در Safari باز کنید.</li><li>روی اشتراک‌گذاری (Share) بزنید.</li><li>گزینهٔ <bdi>Add to Home Screen</bdi> را انتخاب کنید.</li><li>اگر گزینهٔ <bdi>Open as Web App</bdi> را می‌بینید، روشنش کنید و «افزودن» (Add) را بزنید.</li></ol>`;
+  };
+  el('side-menu').prepend(cards);
+ }
  /*OWNER_TOOLS*/
+ const months=el('monthly-box');
+ function foldSales(){
+  for(const month of months.children){
+   const rows=month.querySelectorAll(':scope > .item');
+   if(!rows.length)continue;
+   const details=document.createElement('details'),summary=document.createElement('summary');
+   summary.textContent='ریز فروش مدیران · '+rows.length.toLocaleString('fa-IR')+' مدیر';
+   details.append(summary,...rows);month.append(details);
+  }
+ }
+ if(months){new MutationObserver(foldSales).observe(months,{childList:true});foldSales()}
  if(window.PublicKeyCredential?.parseCreationOptionsFromJSON){
   add(el('side-menu'),'فعال‌سازی ورود با قفل گوشی',()=>{
    originalMenu(false);

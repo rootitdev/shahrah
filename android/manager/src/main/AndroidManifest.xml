@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+<queries><package android:name="com.android.chrome"/></queries>
+<application android:label="Shahrah Manager" android:icon="@drawable/icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Launch">
+<meta-data android:name="asset_statements" android:resource="@string/statements"/>
+<activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity" android:exported="true"><meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL" android:value="https://panel.hoshmehr.ir/settle/"/>
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+</activity></application></manifest>

@@ -42,6 +42,14 @@ def reseller_page(html):
 
 
 def get(handler, path, session, manifest_id):
+    if path == "/manager-102.apk":
+        if not session or session.get("role") not in ("op", "ro"):
+            return handler._fail("دسترسی ندارید.",403)
+        apk = ROOT / "manager-102.apk"
+        if not apk.is_file():
+            return handler._fail("فایل موجود نیست.",404)
+        return handler._send(200, apk.read_bytes(), "application/vnd.android.package-archive",
+                             [("Content-Disposition", 'attachment; filename="Shahrah-Manager-1.0.2.apk"')])
     if path == "/mobile.webmanifest":
         handler._send(200, (ROOT/"manifest.json").read_bytes(), "application/manifest+json")
     elif path in ("/icon192.png","/icon512.png","/worker.js"):
