@@ -2923,6 +2923,10 @@ def render_app_html(sess: dict) -> bytes:
     cls = "op" if role == "op" else "ro"
     html = APP_HTML
     if customer_access(sess):
+        html = html.replace('<!--customer-shortcut-->',
+            '<a href="customers" style="display:flex;align-items:center;justify-content:center;'
+            'gap:10px;min-height:48px;margin:14px 0;background:#ffb357;color:#201709;'
+            'font-weight:800;text-decoration:none;border-radius:14px">مدیریت کاربران و دستگاه‌ها ←</a>')
         html = html.replace('id="nav-users" href="./?view=users"', 'id="nav-users" href="customers"')
     return html.replace("<body>", f'<body class="{cls}">', 1).encode("utf-8")
 
@@ -3500,6 +3504,7 @@ body.ro:not(.plans) #page-shop .plan-panel,
 <div class="pad">
   <section id="overview" hidden>
     <div class="overview-grid" id="metrics"></div>
+    <!--customer-shortcut-->
     <section class="rules">
       <h2>شرایط فروش و تسویه</h2>
       <div id="rule-content"></div>
@@ -5596,6 +5601,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/customers":
                 if not customer_access(sess) or self.headers.get("X-Customer-Action") != "1":
                     self._fail("دسترسی ندارید.", 403)
+                elif data.get("action") == "subscription":
+                    self._ok(customers.subscription(sys.modules[__name__], sess["admin_id"], data))
                 elif data.get("action") in ("devices", "forget"):
                     self._ok(device_access.manage(sys.modules[__name__], sess["admin_id"], data))
                 else:

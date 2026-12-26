@@ -54,7 +54,30 @@ article:nth-child(3n) .avatar{background:#373157;color:#d4beff}
 .bar{background:#293b52;border-radius:20px;overflow:hidden;height:6px}
 .bar div{height:100%;border-radius:20px}
 .info{margin:12px 0 16px;color:var(--muted);font-size:13px;flex-wrap:wrap}
-.actions button{flex:1;font-size:14px}
+.actions{margin-top:12px;gap:6px}
+.actions button{flex:1;font-size:clamp(12px,3.2vw,14px);padding:6px 2px;white-space:nowrap}
+.actions .deviceBtn{flex:1.55}
+.shareBtn{width:100%;margin-top:8px;color:#ffd198;background:#38291c;border-color:#785434}
+#share{margin:auto;width:min(374px,94vw);max-height:94dvh;border-radius:20px;box-shadow:0 18px 70px #0007}
+#share header{padding:7px 12px;gap:8px}
+#shareTitle{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#share header button{min-height:38px;width:38px;flex:none;font-size:21px;padding:0}
+#shareBody{padding:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;text-align:center}
+#shareBody b{overflow-wrap:anywhere;font-size:14px}
+#shareBody input{width:100%;text-overflow:ellipsis;font:13px/1.5 monospace;padding:7px 10px;min-height:36px;border-radius:9px;color:#c5d5e7}
+#shareBody input:focus{text-overflow:clip}
+#shareBody button:not(.qr){min-height:42px;font-size:14px;padding:7px 10px}
+#shareBody .qr{display:block;background:white;border:0;border-radius:14px;padding:15px;margin:auto;width:min(100%,clamp(156px,29dvh,186px));cursor:zoom-in;line-height:0}
+#shareBody .qr[aria-pressed=true]{width:min(100%,300px);padding:21px;cursor:zoom-out}
+.qr :is(canvas,img){width:100%;height:auto;image-rendering:pixelated}
+.qr small{line-height:1.6;color:#982523}
+#shareBody details{border-top:1px solid var(--line);padding-top:5px}
+#shareBody summary{padding:7px;cursor:pointer;font-size:14px;color:#bcd3ec}
+#shareBody .row{margin-top:7px;gap:6px}
+#shareBody .row button:first-child{flex:1;overflow-wrap:anywhere;font-size:13px}
+#shareBody [role=status]{color:var(--green)}
+#shareBody [role=status]:empty{display:none}
+#shareBody .returnLink{background:none;color:var(--green);border:0}
 .charge{background:#153b3e;color:#79ecd5;border-color:#235454}
 #more{margin:18px auto;display:flex}
 [hidden]{display:none!important}
@@ -101,6 +124,10 @@ dialog{margin:auto 0 0;width:100%;max-width:100%;border-radius:22px 22px 0 0;max
 <div class="search"><input id="query" type="search" placeholder="جستجوی نام کاربری یا شناسه" aria-label="جستجوی کاربران"><button id="reload" aria-label="تازه‌سازی"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg></button></div>
 <div id="filters"></div><div id="cards"></div><button id="more" hidden>نمایش بیشتر</button>
 </main>
+<dialog id="share" aria-labelledby="shareTitle">
+<header><h2 id="shareTitle">اشتراک</h2><button type="button" aria-label="بستن" onclick="this.closest('dialog').close()">×</button></header>
+<div id="shareBody"></div>
+</dialog>
 <dialog id="hardware" aria-labelledby="hwtitle">
 <header><h2 id="hwtitle">دستگاه‌ها</h2><button type="button" aria-label="بستن" onclick="this.closest('dialog').close()">×</button></header>
 <div id="hwlist" class="stack" style="padding:18px;overflow-wrap:anywhere"></div>
@@ -137,6 +164,7 @@ dialog{margin:auto 0 0;width:100%;max-width:100%;border-radius:22px 22px 0 0;max
 </form>
 </dialog>
 <div id="toast" role="status" hidden></div>
+<script src="static/qrcode.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const fa = value => Number(value).toLocaleString('fa-IR',{maximumFractionDigits:2});
@@ -217,6 +245,76 @@ async function hardware(user){
     }
   }catch(error){list.replaceChildren(node('p','warn',error.message));}
 }
+let shareSession=0;
+function clearShare(){
+  shareSession++;
+  $('shareBody').replaceChildren();
+  $('shareTitle').textContent='اشتراک';
+}
+$('share').onclose=clearShare;
+window.addEventListener('pagehide',()=>{ $('share').close(); clearShare(); });
+async function shareUser(u){
+  const dialog=$('share'),body=$('shareBody'),session=++shareSession;
+  $('shareTitle').textContent='اشتراک '+u.username;
+  body.replaceChildren(node('p','muted','در حال دریافت لینک…'));
+  dialog.showModal();
+  try{
+    const {url,links}=await api({action:'subscription',id:u.id,version:u.version});
+    if(session!==shareSession||!dialog.open)return;
+    const qr=button('',()=>qr.setAttribute('aria-pressed',String(qr.getAttribute('aria-pressed')!=='true')),'qr');
+    qr.setAttribute('aria-label','بزرگ‌نمایی کد اشتراک');
+    const label=node('b',''),value=node('input','');
+    value.readOnly=true;value.dir='ltr';value.onclick=()=>value.select();
+    value.setAttribute('aria-label','لینک انتخاب شده');
+    const status=node('small','');
+    status.setAttribute('role','status');
+    const back=button('بازگشت به لینک اشتراک',()=>show(url,'',true),'returnLink');
+    async function copy(text){
+      try{
+        await navigator.clipboard.writeText(text);
+        status.textContent='کپی شد.';
+      }catch{
+        const manual=node('textarea','');
+        manual.value=text;manual.dir='ltr';manual.readOnly=true;
+        status.after(manual);manual.focus();manual.select();
+        manual.onblur=()=>manual.remove();
+        status.textContent='متن را انتخاب و کپی کنید.';
+      }
+    }
+    const copyBtn=button('کپی لینک اشتراک',()=>copy(value.value),'primary');
+    function show(text,title,main=false){
+      status.textContent='';
+      label.hidden=back.hidden=main;
+      qr.setAttribute('aria-pressed','false');
+      label.textContent=title;
+      value.value=text;
+      copyBtn.textContent=main?'کپی لینک اشتراک':'کپی کانفیگ';
+      qr.replaceChildren();
+      try{
+        new QRCode(qr,{text,width:512,height:512,correctLevel:QRCode.CorrectLevel.M});
+        qr.removeAttribute('title');
+      }catch{qr.replaceChildren(node('small','bad','کد قابل نمایش نیست. لینک را کپی کنید.'));}
+      dialog.scrollTop=0;
+    }
+    body.replaceChildren(label,qr,value,copyBtn,status,back,
+      node('small','muted','فقط برای صاحب حساب ارسال کنید.'));
+    show(url,'لینک اشتراک',true);
+    if(!links.length){body.append(node('p','muted','کانفیگ جداگانه در دسترس نیست.'));return;}
+
+    const details=node('details','');
+    details.append(node('summary','','کانفیگ‌ها · '+fa(links.length)));
+    details.append(button('کپی همهٔ کانفیگ‌ها',()=>copy(links.join('\n')),'charge'));
+    links.forEach((link,i)=>{
+      let title='کانفیگ '+fa(i+1);
+      const hash=link.indexOf('#');
+      if(hash>=0)try{title=decodeURIComponent(link.slice(hash+1)).slice(0,90)||title}catch{}
+      const row=node('div','row');
+      row.append(button(title,()=>{details.open=false;show(link,title)}),button('کپی',()=>copy(link)));
+      details.append(row);
+    });
+    body.append(details);
+  }catch(e){if(session===shareSession)body.replaceChildren(node('p','warn',e.message));}
+}
 function render(){
   const query=ascii($('query').value.trim()).toLowerCase();
   const matches=state.users.filter(u=>(filter==='all'||filter===u.status)&&
@@ -247,8 +345,13 @@ function render(){
     buttons.append(button('ویرایش',()=>openForm('edit',u)),button('شارژ مجدد',()=>openForm('add',u),'charge'));
     buttons.hidden=!state.edit;
     card.append(head,usage,bar,info,registered);
-    if(!state.preview)card.append(button('مدیریت دستگاه‌ها',()=>hardware(u)));
+    if(!state.preview){
+      buttons.hidden=false;
+      if(!state.edit)buttons.replaceChildren();
+      buttons.append(button('مدیریت دستگاه‌ها',()=>hardware(u),'deviceBtn'));
+    }
     card.append(buttons);
+    if(!state.preview)card.append(button('لینک اشتراک و QR',()=>shareUser(u),'shareBtn'));
     $('cards').append(card);
   }
   if(!matches.length) $('cards').append(node('p','muted','کاربری پیدا نشد.'));
@@ -404,10 +507,13 @@ $('form').onsubmit=async e=>{
   try{
     if(!pending){review();return}
     busy=true;$('submit').disabled=true;
+    const created=pending.action==="create"?pending.username:null;
     await api(pending);
     $('modal').close();
     await refresh();
-    toast('تغییرات ثبت شد.');
+    const saved=created && state.users.find(u=>u.username===created);
+    if(saved&&!state.preview)await shareUser(saved);
+    else toast('تغییرات ثبت شد.');
   }catch(e){$('error').textContent=e.message}
   finally{busy=false;$('submit').disabled=false}
 };

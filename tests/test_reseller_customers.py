@@ -108,3 +108,25 @@ def test_all_resellers(panel, monkeypatch):
     assert not app.customer_access(dict(role="op", admin_id=6))
     app._cfg.clear()
     assert not app.customer_access(dict(role="ro", admin_id=6))
+
+
+def test_subscription_requires_current_owner(panel,monkeypatch):
+    customers = panel.customers
+    app = panel.app
+    user = customers.users(app,panel.SELLER)[0]
+    data = dict(id=user["id"],version=user["version"])
+    with pytest.raises(ValueError):
+        customers.subscription(app,99,data)
+    with pytest.raises(ValueError):
+        customers.subscription(app,panel.SELLER,dict(data,version="old"))
+    monkeypatch.setattr(app.pay,"_panel_base",lambda:"http://127.0.0.1:8000")
+    detail = dict(id=user["id"],username=user["username"],admin={"id":99},
+                  subscription_url="https://example.test/sub/sample")
+    monkeypatch.setattr(app.pay,"_panel_request",lambda *args:detail)
+    with pytest.raises(ValueError):
+        customers.subscription(app,panel.SELLER,data)
+    detail["admin"]["id"]=panel.SELLER
+    def unavailable(*args,**kwargs):
+        raise OSError
+    monkeypatch.setattr(customers.http.client,"HTTPConnection",unavailable)
+    assert customers.subscription(app,panel.SELLER,data)==dict(url=detail["subscription_url"],links=[])

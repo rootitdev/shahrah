@@ -1,5 +1,6 @@
 """Reseller account operations. The caller supplies the authenticated seller."""
 import hashlib
+import http.client
 import json
 import re
 import time
@@ -237,3 +238,41 @@ def change(app, aid, data, writer=write_panel):
             db.execute("UPDATE customer_actions SET status='review' WHERE aid=? AND request=?", (aid,request))
             raise ValueError("نتیجه قطعی نیست. برای جلوگیری از شارژ دوباره، درخواست به بررسی منتقل شد.") from exc
     return {"ok":True}
+
+def subscription(app, aid, data):
+    """Fetch credentials only for the selected account. Never persist them."""
+    uid = data.get("id")
+    require(type(uid) is int and uid > 0, "شناسه نامعتبر است.")
+
+    def account():
+        user = next((u for u in users(app, aid) if u["id"] == uid), None)
+        require(user and user["version"] == data.get("version"),
+                "فهرست کاربران را تازه کنید.")
+        return user
+
+    current = account()
+    require(pay._panel_base().rstrip("/") == "http://127.0.0.1:8000", "ارتباط محلی در دسترس نیست.")
+    try:
+        detail = pay._panel_request("GET", f"/api/user/by-id/{uid}")
+        url = detail["subscription_url"]
+        parsed = urllib.parse.urlsplit(url)
+        if (detail["id"] != uid or detail["username"] != current["username"]
+                or detail["admin"]["id"] != aid or parsed.scheme != "https"
+                or not parsed.hostname or not parsed.path.startswith("/sub/")):
+            raise ValueError
+    except Exception:
+        raise ValueError("لینک این اشتراک در دسترس نیست.") from None
+    links = []
+    try:
+        with closing(http.client.HTTPConnection("127.0.0.1", 8000, timeout=6)) as conn:
+            conn.request("GET", f"/api/user/{uid}/subscription/links",
+                         headers={"X-API-Key":pay.panel_api_key()})
+            reply = conn.getresponse()
+            raw = reply.read(262145)
+            if reply.status == 200 and len(raw) <= 262144:
+                links = [line.strip() for line in raw.decode().splitlines()
+                         if re.match(r"^[a-zA-Z0-9+.-]+://", line.strip())]
+    except (OSError, http.client.HTTPException, UnicodeError):
+        pass
+    account()
+    return dict(url=url, links=links)
