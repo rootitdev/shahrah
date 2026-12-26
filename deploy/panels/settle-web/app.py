@@ -8,6 +8,7 @@ import functools
 import logging
 from contextlib import closing
 import customers
+import device_access
 import shadow_sales
 import settle_controls as controls
 import hmac
@@ -5595,6 +5596,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/customers":
                 if not customer_access(sess) or self.headers.get("X-Customer-Action") != "1":
                     self._fail("دسترسی ندارید.", 403)
+                elif data.get("action") in ("devices", "forget"):
+                    self._ok(device_access.manage(sys.modules[__name__], sess["admin_id"], data))
                 else:
                     self._ok(customers.change(sys.modules[__name__], sess["admin_id"], data))
                 return

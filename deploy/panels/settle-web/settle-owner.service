@@ -1,0 +1,17 @@
+[Unit]
+Description=Local PasarGuard owner authorization and device alerts
+After=network.target
+[Service]
+WorkingDirectory=/usr/local/lib/settle-web
+ExecStart=/usr/bin/python3 -B /usr/local/lib/settle-web/owner_gate.py
+Environment=NO_PROXY=*
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/settle-web
+UMask=0077
+[Install]
+WantedBy=multi-user.target

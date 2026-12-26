@@ -96,10 +96,15 @@ dialog{margin:auto 0 0;width:100%;max-width:100%;border-radius:22px 22px 0 0;max
 <div><small>فعال</small><b id="active">—</b></div>
 <div><small>بدهی من (تومان)</small><b id="debt">—</b></div>
 </section>
+<div id="alerts" class="stack warn" role="status"></div>
 <p class="muted" id="presence" role="status"></p>
 <div class="search"><input id="query" type="search" placeholder="جستجوی نام کاربری یا شناسه" aria-label="جستجوی کاربران"><button id="reload" aria-label="تازه‌سازی"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg></button></div>
 <div id="filters"></div><div id="cards"></div><button id="more" hidden>نمایش بیشتر</button>
 </main>
+<dialog id="hardware" aria-labelledby="hwtitle">
+<header><h2 id="hwtitle">دستگاه‌ها</h2><button type="button" aria-label="بستن" onclick="this.closest('dialog').close()">×</button></header>
+<div id="hwlist" class="stack" style="padding:18px;overflow-wrap:anywhere"></div>
+</dialog>
 <dialog id="modal" aria-labelledby="title">
 <form id="form">
 <header><h2 id="title"></h2><button id="close" type="button" aria-label="بستن">×</button></header>
@@ -179,6 +184,39 @@ async function api(data){
   if(!r.ok) throw Error(r.status===401?'دوباره وارد پنل شوید.':result.error);
   return result;
 }
+function when(t){
+  const raw=String(t).replace(' ','T').replace(/([.][0-9]{3})[0-9]+/,'$1');
+  const d=new Date(typeof t==='number'?t*1000:/Z$|[+-]\d{2}:\d{2}$/.test(raw)?raw:raw+'Z');
+  return Number.isNaN(d.getTime())?'نامشخص':d.toLocaleString('fa-IR',{timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
+}
+async function hardware(user){
+  const dialog=$('hardware'),list=$('hwlist');
+  $('hwtitle').textContent='دستگاه‌های '+user.username;
+  list.replaceChildren(node('p','muted','در حال دریافت…'));
+  if(!dialog.open)dialog.showModal();
+  const id=user.id;
+  dialog.dataset.uid=String(id);
+  try{
+    const {devices}=await api({action:'devices',id});
+    if(dialog.dataset.uid!==String(id))return;
+    list.replaceChildren(node('small','muted','حذف، یک جای خالی برای دستگاه جدید ایجاد می‌کند. تنظیمات قبلی ممکن است همچنان کار کنند.'));
+    if(!devices.length)list.append(node('p','','دستگاهی ثبت نشده است.'));
+    for(const [index,d] of devices.entries()){
+      const card=node('article','');
+      const title=[d.model,d.os].filter(Boolean).join(' · ')||'دستگاه '+fa(index+1);
+      card.append(node('strong','',title),node('p','muted','آخرین استفاده · '+when(d.last)));
+      if(state.edit)card.append(button('حذف دستگاه',async e=>{
+        if(!confirm('دستگاه «'+title+'» از حساب '+user.username+' حذف شود؟'))return;
+        e.target.disabled=true;
+        try{
+          await api({action:'forget',id,handle:d.handle});
+          dialog.close();await refresh();toast('دستگاه حذف شد.');
+        }catch(error){e.target.disabled=false;list.prepend(node('p','warn',error.message));}
+      },'warn'));
+      list.append(card);
+    }
+  }catch(error){list.replaceChildren(node('p','warn',error.message));}
+}
 function render(){
   const query=ascii($('query').value.trim()).toLowerCase();
   const matches=state.users.filter(u=>(filter==='all'||filter===u.status)&&
@@ -208,7 +246,9 @@ function render(){
     const buttons=node('div','actions');
     buttons.append(button('ویرایش',()=>openForm('edit',u)),button('شارژ مجدد',()=>openForm('add',u),'charge'));
     buttons.hidden=!state.edit;
-    card.append(head,usage,bar,info,registered,buttons);
+    card.append(head,usage,bar,info,registered);
+    if(!state.preview)card.append(button('مدیریت دستگاه‌ها',()=>hardware(u)));
+    card.append(buttons);
     $('cards').append(card);
   }
   if(!matches.length) $('cards').append(node('p','muted','کاربری پیدا نشد.'));
@@ -222,6 +262,10 @@ async function refresh(){
     $('back').hidden=$('history').hidden=state.preview;
     $('count').textContent=fa(state.users.length);
     $('active').textContent=fa(state.users.filter(u=>u.status==='active').length);
+    $('alerts').replaceChildren();
+    for(const u of state.users.filter(x=>x.alert)){
+      $('alerts').append(button('دستگاه اضافه رد شد · '+u.username+' · '+when(u.alert.stamp),()=>hardware(u),'warn'));
+    }
     $('presence').textContent='آنلاین در ۲ دقیقهٔ اخیر · '+fa(state.online)+' نفر — کش ۳۰ ثانیه‌ای';
     $('debt').textContent=fa(state.debt);
     $('filters').replaceChildren();

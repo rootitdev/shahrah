@@ -1,0 +1,32 @@
+(subscription_backend) {
+ reverse_proxy 127.0.0.1:8000 {
+  @blocked status 403
+  handle_response @blocked {
+   forward_auth 127.0.0.1:8797 {
+    uri /denied
+    header_up X-Sub-Path {http.request.orig_uri.path}
+   }
+   header Content-Type application/json
+   respond `{"detail":"Device limit reached"}` 403
+  }
+ }
+}
+
+(owner_api) {
+ @owner_login {
+  method POST
+  path /api/admin/token /api/admin/token/
+ }
+ handle @owner_login {
+  reverse_proxy 127.0.0.1:8797
+ }
+ handle /api/* {
+  forward_auth 127.0.0.1:8797 {
+   uri /owner
+  }
+  reverse_proxy 127.0.0.1:8000
+ }
+ handle /sub/* {
+  import subscription_backend
+ }
+}

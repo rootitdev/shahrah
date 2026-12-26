@@ -6,6 +6,7 @@ import time
 import urllib.parse
 from contextlib import closing
 
+import device_access
 import pay_orders as pay
 import settle_controls as controls
 import settle_ledger as ledger
@@ -89,7 +90,9 @@ def dashboard(app, aid):
         result.update(users=users(app, aid), rate=summary["price"], debt=summary["total"],
                       preview=getattr(app, "CUSTOMER_PREVIEW", False))
         counts = activity(app, aid)
+        warnings = device_access.alerts(app, aid)
         for u in result["users"]:
+            u["alert"] = warnings.get((u["id"], u["created_at"]))
             u["registered"], u["recent"] = counts.get(u["id"], (0, False))
         result["online"] = sum(u["recent"] for u in result["users"])
     return result
