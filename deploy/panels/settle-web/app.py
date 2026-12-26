@@ -9,6 +9,7 @@ import logging
 from contextlib import closing
 import customers
 import device_access
+import owner_mobile
 import shadow_sales
 import settle_controls as controls
 import hmac
@@ -2281,6 +2282,7 @@ def reject_pay_order(order_id: int, *, admin_id: int | None = None) -> dict:
     return {"ok": True, "message": "سفارش رد شد.", "order": _order_public(out)}
 
 
+@serialized
 def request_waive(admin_id: int, user_id: int, reason: str, requested_by: str) -> dict:
     info = build_rows(admin_id)
     hit = next((u for u in info["users"] if int(u["id"]) == int(user_id)), None)
@@ -2325,6 +2327,7 @@ def request_waive(admin_id: int, user_id: int, reason: str, requested_by: str) -
 
 
 @serialized
+@serialized
 def decide_waive_request(request_id: int, approve: bool) -> dict:
     conn = db()
     try:
@@ -2335,7 +2338,18 @@ def decide_waive_request(request_id: int, approve: bool) -> dict:
                 (aid, uid, limit),
             )
 
+        conn.execute("BEGIN IMMEDIATE")
+        if approve and PG_PATH.is_file():
+            pending = conn.execute("SELECT admin_id,user_id,username FROM waive_request WHERE id=?",
+                                   (request_id,)).fetchone()
+            if pending:
+                aid, uid, name = pending
+                live = panel_query("SELECT username,created_at FROM users WHERE admin_id=? AND id=?", [aid,uid])
+                bound = conn.execute("SELECT born FROM account_state WHERE aid=? AND uid=?", (aid,uid)).fetchone()
+                if live and (not bound or live[0]["username"] != name or live[0]["created_at"] != bound[0]):
+                    raise ValueError("هویت حساب تغییر کرده است. گزارش را تازه کنید.")
         row = ledger.decide_waive(conn, request_id=request_id, approve=approve, set_billed=set_billed)
+        conn.commit()
     finally:
         conn.close()
     st = "تأیید شد — بدهی این یوزر بخشیده شد." if approve else "رد شد — بدهی همچنان حساب می‌شود."
@@ -2921,7 +2935,7 @@ def render_app_html(sess: dict) -> bytes:
     """Serve shell with role class before first paint — no admin-menu flash for resellers."""
     role = sess.get("role") or "ro"
     cls = "op" if role == "op" else "ro"
-    html = APP_HTML
+    html = owner_mobile.page(APP_HTML, _sign("install-manifest-v2")) if owner_mobile.owner(sess) else owner_mobile.reseller_page(APP_HTML)
     if customer_access(sess):
         html = html.replace('<!--customer-shortcut-->',
             '<a href="customers" style="display:flex;align-items:center;justify-content:center;'
@@ -5238,11 +5252,21 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._fail(str(e), 500)
             return
+        if path in ("/mobile.webmanifest","/icon192.png","/icon512.png","/worker.js"):
+            owner_mobile.get(self,path,sess,_sign("install-manifest-v2"))
+            return
         if path in PAGES:
             if not sess:
-                self._send(200, LOGIN_HTML.replace("ERR", "").encode("utf-8"), "text/html; charset=utf-8")
+                html = LOGIN_HTML.replace("ERR", "")
+                if owner_mobile.paired(self,sys.modules[__name__]):
+                    html = owner_mobile.login(html)
+                self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
                 return
-            self._send(200, render_app_html(sess), "text/html; charset=utf-8")
+            extra = []
+            if owner_mobile.owner(sess):
+                extra.append(("Set-Cookie", "settle_mobile="+_sign("owner-mobile-v1")+
+                              "; Secure; HttpOnly; SameSite=Strict; Path=/settle/; Max-Age=15552000"))
+            self._send(200, render_app_html(sess), "text/html; charset=utf-8", extra)
             return
         if not sess:
             self._send(*json_bytes({"error": "auth"}, 401))
@@ -5601,6 +5625,9 @@ class Handler(BaseHTTPRequestHandler):
             sess = self._session()
         except Exception as e:  # noqa: BLE001
             self._fail(str(e), 500)
+            return
+        if path.startswith("/mobile/"):
+            owner_mobile.post(self,sys.modules[__name__],path,sess)
             return
         if not sess:
             self._send(*json_bytes({"error": "auth"}, 401))

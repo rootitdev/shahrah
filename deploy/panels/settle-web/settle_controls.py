@@ -42,6 +42,51 @@ def event(db, aid, uid, kind, before, after):
                (time.time(),aid,uid,kind,before,after))
 
 
+def archive_generation(db, aid, uid):
+    if not db.in_transaction:
+        raise RuntimeError("Account rotation requires a transaction")
+    archived = db.execute("""SELECT min(0,coalesce(min(user_id),0))-1 FROM
+        (SELECT user_id FROM user_track UNION ALL SELECT user_id FROM ledger)""").fetchone()[0]
+    db.execute("UPDATE user_track SET user_id=?,deleted=1 WHERE admin_id=? AND user_id=?",
+               (archived,aid,uid))
+    db.execute("UPDATE ledger SET user_id=? WHERE admin_id=? AND user_id=?", (archived,aid,uid))
+    db.execute("UPDATE waive_request SET status='expired',decided_ts=? WHERE admin_id=? "
+               "AND user_id=? AND status='pending'",(time.time(),aid,uid))
+    return archived
+
+
+def split_legacy_waiver(db, aid, uid, waiver_id, user):
+    """Explicit one-time opening balance. Never infer a payment for the new user."""
+    row = db.execute("""SELECT a.born,t.username,t.last_limit,l.billed_bytes,
+        w.username AS previous,w.limit_bytes,w.decided_ts
+        FROM account_state a JOIN user_track t ON a.aid=t.admin_id AND a.uid=t.user_id
+        JOIN ledger l USING(admin_id,user_id) JOIN waive_request w USING(admin_id,user_id)
+        WHERE a.aid=? AND a.uid=? AND a.present=1 AND t.deleted=0 AND w.id=?
+        AND w.status='approved' AND w.decided_ts<unixepoch(a.born)
+        AND w.username<>t.username AND t.first_seen<w.decided_ts
+        AND NOT EXISTS(SELECT 1 FROM waive_request WHERE admin_id=a.aid AND user_id=a.uid
+                       AND (status='pending' OR decided_ts>=unixepoch(a.born)))
+        AND NOT EXISTS(SELECT 1 FROM settlement_item i JOIN settlement s ON s.id=i.settlement_id
+                       WHERE i.user_id=a.uid AND s.admin_id=a.aid AND s.ts>=unixepoch(a.born))
+        AND NOT EXISTS(SELECT 1 FROM pay_order WHERE admin_id=a.aid AND user_id=a.uid
+                       AND status IN ('paid','review','processing','pending'))""",(aid,uid,waiver_id)).fetchone()
+    cap = user["data_limit"]
+    if not (row and (aid,uid,row["username"],row["born"]) ==
+            (user["admin_id"],user["id"],user["username"],user["created_at"])
+            and cap and 0 < cap < row["last_limit"] == row["billed_bytes"] == row["limit_bytes"]):
+        raise ValueError("Legacy account requires manual reconciliation")
+    archived = archive_generation(db,aid,uid)
+    db.execute("UPDATE user_track SET username=?,last_used=(SELECT used_bytes FROM waive_request WHERE id=?),"
+               "last_seen=? WHERE admin_id=? AND user_id=?",
+               (row["previous"],waiver_id,row["decided_ts"],aid,archived))
+    db.execute("""INSERT INTO user_track(admin_id,user_id,username,last_limit,last_used,first_seen,last_seen,deleted)
+        VALUES(?,?,?,?,?,unixepoch(?),?,0)""",
+        (aid,uid,row["username"],cap,user["used_traffic"] or 0,row["born"],time.time()))
+    db.execute("INSERT INTO ledger(admin_id,user_id,billed_bytes) VALUES(?,?,?)",(aid,uid,cap))
+    event(db,aid,uid,"opening_balance",json.dumps(dict(row)),
+          json.dumps(dict(archive=archived,waiver=waiver_id,opening_bytes=cap,born=row["born"])))
+
+
 def observe(db, aid, users):
     # Called inside the same transaction as scan_admin. Initial binding never rebills.
     states = {r["uid"]: r for r in db.execute("SELECT * FROM account_state WHERE aid=?", (aid,))}
@@ -59,24 +104,26 @@ def observe(db, aid, users):
         if prev and prev["snapshot"] == snapshot and prev["present"]:
             continue
         kind = "initial" if initial else "created"
-        if not prev and not initial:
-            old = db.execute("SELECT deleted,first_seen FROM user_track WHERE admin_id=? AND user_id=?",
-                             (aid,uid)).fetchone()
-            if old and old[0] and db.execute("SELECT unixepoch(?)>?",(born,old[1])).fetchone()[0]:
+        if not prev:
+            old = db.execute("""
+                SELECT 1 FROM user_track t WHERE admin_id=? AND user_id=?
+                AND unixepoch(?)>first_seen AND (deleted=1 OR
+                    (username<>? AND last_seen<unixepoch(?)) OR EXISTS(
+                        SELECT 1 FROM waive_request w WHERE w.admin_id=t.admin_id
+                        AND w.user_id=t.user_id AND w.status='approved'
+                        AND w.decided_ts<unixepoch(?) AND w.username<>?))
+                """, (aid,uid,born,u.get("username"),born,born,u.get("username"))).fetchone()
+            if old:
                 prev = {"born":"", "snapshot":None, "present":0}
         if prev:
             kind = "modified" if prev["present"] else "returned"
-            if prev["born"] != born:
-                if born < prev["born"]:
+            if prev["born"] != born and (not prev["born"] or
+                    datetime.fromisoformat(prev["born"]) != datetime.fromisoformat(born)):
+                if prev["born"] and datetime.fromisoformat(born) < datetime.fromisoformat(prev["born"]):
                     raise ValueError("Stale account snapshot")
                 kind = "reused"
                 # Preserve the old account and any outstanding volume as a separate tombstone.
-                archived = db.execute("SELECT min(0,coalesce(min(user_id),0))-1 FROM user_track").fetchone()[0]
-                db.execute("UPDATE user_track SET user_id=?,deleted=1 WHERE admin_id=? AND user_id=?",
-                           (archived,aid,uid))
-                db.execute("UPDATE ledger SET user_id=? WHERE admin_id=? AND user_id=?", (archived,aid,uid))
-                db.execute("UPDATE waive_request SET status='expired' WHERE admin_id=? AND user_id=? "
-                           "AND status='pending'",(aid,uid))
+                archive_generation(db,aid,uid)
         event(db,aid,uid,kind,prev["snapshot"] if prev else None,snapshot)
         db.execute("INSERT OR REPLACE INTO account_state VALUES(?,?,?,?,1)",(aid,uid,born,snapshot))
     for uid, prev in states.items():

@@ -1,0 +1,116 @@
+<link rel="manifest" href="/settle/mobile.webmanifest?v=MANIFEST_ID">
+<link rel="apple-touch-icon" href="/settle/icon192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d1b32">
+<style>
+#dock{display:none}
+#offline{position:fixed;inset:0 0 auto;z-index:3000;text-align:center;background:#ffbc67;color:#271800}
+#mobileDialog{width:min(360px,92vw);background:#122039;color:white;border:1px solid #36506b;border-radius:20px;text-align:center}
+#mobileDialog::backdrop{background:#020815bd}
+#mobileDialog button,#mobileDialog input{padding:10px;margin:5px;font:inherit;border:1px solid #3c5976;border-radius:12px;background:#1a3351;color:white}
+#mobileQR{width:218px;background:white;padding:16px;border-radius:15px;margin:12px auto;line-height:0}
+#mobileQR img,#mobileQR canvas{width:100%;height:auto}
+@media(max-width:850px){
+ body{padding-bottom:calc(78px + env(safe-area-inset-bottom))}
+ #dock{position:fixed;display:flex;bottom:0;left:0;right:0;background:#0d1b32;border-top:1px solid #2b415e;padding:6px 4px calc(7px + env(safe-area-inset-bottom));z-index:40}
+ #dock a,#dock button{flex:1;background:none;color:#b5c6e1;text-align:center;text-decoration:none;border:0;font:inherit;font-size:12px;padding:4px 0}
+ #dock svg{display:block;width:21px;height:21px;margin:0 auto 4px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+ #dock [aria-current]{color:#55ebc9}
+ body.menu-open #dock{display:none}
+}
+</style>
+<script defer src="/settle/static/qrcode.min.js"></script>
+<script>
+/*AUTH*/
+let installEvent;
+function offerInstall(){
+ const menu=document.getElementById('side-menu');
+ if(menu&&/iPhone|iPad|iPod/.test(navigator.userAgent)&&!navigator.standalone&&!document.getElementById('iosHint')){
+  const hint=document.createElement('button');hint.id='iosHint';hint.className='mi';hint.textContent='راهنمای نصب روی آیفون';
+  hint.onclick=()=>alert('در Safari روی اشتراک‌گذاری بزنید و Add to Home Screen را انتخاب کنید.');menu.prepend(hint);
+ }
+ if(!menu||!installEvent||document.getElementById('installOwner'))return;
+ const install=document.createElement('button');
+ install.id='installOwner';install.className='mi';install.textContent='نصب تسویه شاهراه';
+ install.style.color='#55ebc9';
+ install.onclick=async()=>{await installEvent.prompt();installEvent=null;install.remove()};
+ menu.prepend(install);
+}
+window.addEventListener('beforeinstallprompt',event=>{
+ event.preventDefault();installEvent=event;offerInstall();
+});
+window.addEventListener('DOMContentLoaded',()=>{
+ offerInstall();
+ const el=id=>document.getElementById(id);
+ document.body.insertAdjacentHTML('beforeend',`<div id="offline" role="status" hidden>ارتباط اینترنت قطع است</div>
+ <nav id="dock"></nav><dialog id="mobileDialog"><button id="mobileClose">بستن</button><h3 id="mobileTitle"></h3><div id="mobileContent"></div></dialog>`);
+ const offline=()=>el('offline').hidden=navigator.onLine;
+ offline();window.addEventListener('online',offline);window.addEventListener('offline',offline);
+ if('serviceWorker' in navigator)navigator.serviceWorker.register('/settle/worker.js',{scope:'/settle/',updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
+ window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+ const dialog=el('mobileDialog'),box=el('mobileContent');
+ const controls=/*RESELLER*/false ? [
+ ['./','داشبورد','M3 10l9-7 9 7v11H3zM10 21v-8h4v8'],
+ [el('nav-users').getAttribute('href'),'کاربران','M3 21v-3a6 6 0 0 1 12 0v3M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8M18 5v8M14 9h8'],
+ ['./?view=finance','حسابداری','M3 5h18v14H3zM3 10h18M7 15h3'],
+ ['monthly','فروش','M4 20V9M12 20V4M20 20V12'],
+ ['','بیشتر','M4 6h16M4 12h16M4 18h16']
+ ] : [['./','مدیران','M4 20v-3a5 5 0 0 1 10 0v3M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 5q6 4 0 7M17 14q4 1 4 6'],
+ ['monthly','فروش','M4 20V9M12 20V4M20 20V12'],['waives','درخواست‌ها','M5 3h14v18H5zM9 9h6M9 14h5'],
+ ['settings','تنظیمات','M3 7h18M3 17h18M8 4v6M16 14v6'],['','بیشتر','M4 6h16M4 12h16M4 18h16']];
+ for(const [href,title,path] of controls){
+  const item=document.createElement(href?'a':'button');
+  item.innerHTML='<svg viewBox="0 0 24 24"><path d="'+path+'"/></svg>'+title;
+  if(href){item.href=href;if(item.pathname===location.pathname&&item.search===location.search)item.setAttribute('aria-current','page')}
+  else item.onclick=()=>el('menu-toggle').click();
+  el('dock').append(item);
+ }
+ const originalMenu=setMenuOpen;
+ window.setMenuOpen=open=>{
+  originalMenu(open);
+  if(open&&!history.state?.mobileMenu)history.pushState({mobileMenu:true},'');
+  if(!open&&history.state?.mobileMenu)history.back();
+ };
+ const open=title=>{
+  box.replaceChildren();el('mobileTitle').textContent=title;
+  dialog.showModal();history.pushState({mobileDialog:true},'');
+ };
+ el('mobileClose').onclick=()=>dialog.close();
+ dialog.onclose=()=>{box.replaceChildren();if(history.state?.mobileDialog)history.back()};
+ window.addEventListener('popstate',()=>{if(dialog.open)dialog.close();setMenuOpen(false)});
+ function add(parent,title,action){
+  const b=document.createElement('button');b.type='button';b.textContent=title;b.className='ghost';
+  b.onclick=async()=>{try{await action()}catch(e){if(e.name!=='AbortError')alert(e.message)}};
+  parent.append(b);return b;
+ }
+ /*OWNER_TOOLS*/
+ if(window.PublicKeyCredential?.parseCreationOptionsFromJSON){
+  add(el('side-menu'),'فعال‌سازی ورود با قفل گوشی',()=>{
+   originalMenu(false);
+   if(history.state?.mobileMenu)history.replaceState(null,'');
+   open('ثبت کلید ورود');
+   const field=document.createElement('input');field.type='password';field.placeholder='رمز مالک پاسارگارد';field.autocomplete='current-password';box.append(field);
+   add(box,'تأیید و ثبت',async()=>{try{await ownerKey(true,field.value);dialog.close();alert('کلید ورود ثبت شد.')}finally{field.value=''}});
+  }).className='mi';
+ }
+ window.shareOwner=async button=>{
+  const username=button.dataset.name;
+  open(username);
+  try{
+   const {url}=await mobilePost('share',{id:Number(button.dataset.uid),username});
+   if(!dialog.open||el('mobileTitle').textContent!==username)return;
+   const qr=document.createElement('div');qr.id='mobileQR';box.append(qr);
+   new QRCode(qr,{text:url,width:512,height:512,correctLevel:QRCode.CorrectLevel.M});
+   const canvas=qr.querySelector('canvas');
+   add(box,'کپی لینک',async()=>{await navigator.clipboard.writeText(url);alert('کپی شد')});
+   if(navigator.share)add(box,'ارسال لینک',()=>navigator.share({title:username,text:url}));
+   canvas?.toBlob(blob=>{
+    if(!blob||!qr.isConnected)return;
+    const files=[new File([blob],'subscription.png',{type:'image/png'})];
+    if(navigator.canShare?.({files}))add(box,'ارسال QR',()=>navigator.share({files}));
+    else add(box,'ذخیره QR',()=>{const a=document.createElement('a');a.download='subscription.png';a.href=canvas.toDataURL();a.click()});
+   });
+  }catch(e){box.textContent=e.message}
+ };
+});
+</script>

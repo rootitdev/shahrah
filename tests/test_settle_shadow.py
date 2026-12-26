@@ -355,3 +355,44 @@ def test_shadow_matches_only_exact_additions(shop):
         panel.execute("UPDATE users SET data_limit=NULL")
     result = sync()
     assert len(result["pending"]) == 2 and result["history"][0]["after"] == 0
+
+
+def test_legacy_split_preserves_balance_and_counts_next_add(shop):
+    db = shop.db()
+    user = dict(id=19,admin_id=1,username="new",created_at="2026-03-01",
+                data_limit=20*shop.GIB,used_traffic=0)
+    shop.scan_snapshot(db,1,[user])
+    db.execute("UPDATE user_track SET first_seen=1,last_limit=?", (50*shop.GIB,))
+    db.execute("INSERT INTO ledger VALUES(1,19,?)",(50*shop.GIB,))
+    db.execute("""INSERT INTO waive_request(admin_id,user_id,username,status,limit_bytes,ts,
+        decided_ts,expires_ts) VALUES(1,19,'old','approved',?,2,3,4)""",(50*shop.GIB,))
+    db.execute("BEGIN IMMEDIATE")
+    shop.controls.split_legacy_waiver(db,1,19,1,user)
+    db.commit()
+    assert shop.billed_map(1)=={-1:50*shop.GIB,19:20*shop.GIB}
+    with pytest.raises(ValueError):
+        shop.controls.split_legacy_waiver(db,1,19,1,user)
+    shop.scan_snapshot(db,1,[dict(user,data_limit=30*shop.GIB)])
+    assert shop.ledger.track_map(db,1)[19]["last_limit"]-shop.billed_map(1)[19]==10*shop.GIB
+    assert shop.debt_for(1)==750
+    db.close()
+
+
+def test_reseller_pwa_excludes_owner_controls(shop):
+    html = shop.owner_mobile.reseller_page(shop.APP_HTML)
+    assert "mobile.webmanifest" in html and "apple-touch-icon" in html
+    assert "ownerKey(" not in html and "shareOwner(" not in html
+
+
+def test_reuse_without_removal_scan_expires_waiver(shop):
+    db = shop.db()
+    user = dict(id=19,username="same",created_at="2026-01-01",data_limit=10*shop.GIB)
+    shop.scan_snapshot(db,1,[user])
+    db.execute("""INSERT INTO waive_request(admin_id,user_id,username,status,ts,expires_ts)
+                  VALUES(1,19,'same','pending',1,?)""",(time.time()+500,))
+    shop.scan_snapshot(db,1,[dict(user,created_at="2026-02-01",data_limit=2*shop.GIB)])
+    assert db.execute("SELECT status FROM waive_request").fetchone()[0]=="expired"
+    assert shop.ledger.track_map(db,1)[19]["last_limit"]==2*shop.GIB
+    with pytest.raises(ValueError):
+        shop.scan_snapshot(db,1,[user])
+    db.close()
