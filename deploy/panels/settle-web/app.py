@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 import functools
 import logging
 from contextlib import closing
+import customers
 import shadow_sales
 import settle_controls as controls
 import hmac
@@ -1628,7 +1630,10 @@ def build_rows(admin_id: int, *, with_network: bool = True, lite: bool = False) 
             deleted=True,
             waive=waives.get(uid),
         )
-        n_deleted += 1
+        if uid < 0 and row["username"].endswith(" · دوره قبل"):
+            row.update(status="previous", kind="recharge", can_waive=False)
+        else:
+            n_deleted += 1
         if row["kind"] in ("new", "deleted") and prev <= 0:
             n_new += 1
         elif row["delta"] > 0:
@@ -2892,11 +2897,33 @@ def history_payload(admin_id: int) -> dict:
         conn.close()
 
 
+def customer_access(sess):
+    aid = sess.get("admin_id")
+    if sess.get("role") != "ro" or type(aid) is not int or aid <= 1:
+        return False
+    mode = _cfg.get("CUSTOMER_PANEL")
+    if mode == "all":
+        rows = panel_query("""SELECT r.permissions, a.permission_overrides
+            FROM admins a JOIN admin_roles r ON r.id=a.role_id
+            WHERE a.id=? AND a.status='active'""", [aid])
+        if not rows:
+            return False
+        return customers.permission(rows[0], "read")
+    if mode != "1" or aid != 12:
+        return False
+    born = _cfg.get("CUSTOMER_PILOT_CREATED")
+    return bool(born and panel_query(
+        "SELECT id FROM admins WHERE id=? AND created_at=? AND status='active'", [12, born]))
+
+
 def render_app_html(sess: dict) -> bytes:
     """Serve shell with role class before first paint — no admin-menu flash for resellers."""
     role = sess.get("role") or "ro"
     cls = "op" if role == "op" else "ro"
-    return APP_HTML.replace("<body>", f'<body class="{cls}">', 1).encode("utf-8")
+    html = APP_HTML
+    if customer_access(sess):
+        html = html.replace('id="nav-users" href="./?view=users"', 'id="nav-users" href="customers"')
+    return html.replace("<body>", f'<body class="{cls}">', 1).encode("utf-8")
 
 
 LOGIN_HTML = """<!doctype html>
@@ -3890,7 +3917,7 @@ async function api(path, body){
 const kindFa = {new:'یوزر جدید', recharge:'شارژ مجدد', unchanged:'بدون تغییر', deleted:'حذف‌شده (بدهکار)'};
 const statusFa = {
   active:'فعال', disabled:'غیرفعال', expired:'منقضی', limited:'محدود',
-  on_hold:'معلق', hold:'معلق', deleted:'حذف‌شده', inactive:'غیرفعال'
+  previous:'دوره قبل', on_hold:'معلق', hold:'معلق', deleted:'حذف‌شده', inactive:'غیرفعال'
 };
 const statusCls = {
   active:'on', disabled:'off', inactive:'off', expired:'exp', limited:'lim',
@@ -5207,6 +5234,15 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         is_op = sess["role"] == "op"
         try:
+            if path in ("/customers", "/api/customers"):
+                if not customer_access(sess):
+                    self._fail("دسترسی ندارید.", 403)
+                elif path == "/customers":
+                    self._send(200, Path(__file__).with_name("customers.html").read_bytes(),
+                               "text/html; charset=utf-8")
+                else:
+                    self._ok(customers.dashboard(sys.modules[__name__], sess["admin_id"]))
+                return
             if path in ("/limits", "/api/limits"):
                 if not is_op:
                     self._fail("دسترسی ندارید.",403)
@@ -5556,6 +5592,12 @@ class Handler(BaseHTTPRequestHandler):
         is_op = sess["role"] == "op"
         data = self._read_json()
         try:
+            if path == "/api/customers":
+                if not customer_access(sess) or self.headers.get("X-Customer-Action") != "1":
+                    self._fail("دسترسی ندارید.", 403)
+                else:
+                    self._ok(customers.change(sys.modules[__name__], sess["admin_id"], data))
+                return
             if path == "/api/limits":
                 if not is_op or self.headers.get("X-Sale-Policy") != "1":
                     self._fail("دسترسی ندارید.",403)

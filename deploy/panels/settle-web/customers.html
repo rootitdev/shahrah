@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>مدیریت کاربران | شاهراه</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face{font-family:Yekan;src:url(static/IRANYekanX-Medium.woff2)}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#09121e;--panel:#111f31;--line:#26384d;--muted:#a0b2c9;--green:#51e3c2;--red:#ff959e}
+body{margin:0;background:var(--bg);color:#eff5ff;font:15px/1.8 Yekan,Tahoma,sans-serif}
+main{max-width:1120px;margin:auto;padding:20px clamp(12px,3vw,34px) 72px}
+button,input,select{font:inherit;color:inherit;background:#0b1726;border:1px solid var(--line);border-radius:12px;padding:9px 13px;min-height:46px;min-width:0}
+button{cursor:pointer;touch-action:manipulation;display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:1.55}
+button:active{transform:translateY(1px)}
+button:hover{border-color:var(--green)}
+button:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.primary{color:#042a28;background:var(--green);font-weight:bold;border:0}
+a{color:var(--green);text-decoration:none}
+h1,h2,p{margin:0}
+h1{font-size:clamp(22px,3vw,29px)}
+h2{font-size:19px}
+small,.muted{color:var(--muted);font-size:13px}
+.row,header,nav,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+nav{margin-bottom:20px;font-size:13px}
+nav b{color:#7eeed3}
+header{margin-bottom:18px}
+.metrics{display:grid;grid-template-columns:1fr 1fr 1.65fr;border:1px solid #28485a;border-radius:20px;background:linear-gradient(115deg,#113e42,#13283f 70%);padding:20px 6px}
+.metrics div{text-align:center;padding:0 4px}
+.metrics div+div{border-inline-start:1px solid #ffffff20}
+.metrics b{display:block;font: bold clamp(18px,3vw,25px)/1.7 Yekan}
+.metrics div:last-child b{color:#89f5dc}
+.search{display:flex;align-items:center;gap:8px;margin:20px 0 12px}
+.search input{flex:1;background:var(--panel);width:100%}
+.search button{padding:10px;width:46px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#filters{display:flex;gap:7px;overflow:auto;scrollbar-width:none;padding:2px 0 16px}
+#filters button{flex:none;font-size:13px;border-radius:24px;min-height:40px;color:var(--muted);padding:6px 13px}
+#filters [aria-pressed=true],.switch [aria-pressed=true]{color:var(--green);border-color:#297668;background:#103836}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
+article{min-width:0;border:1px solid var(--line);background:var(--panel);padding:16px;border-radius:19px}
+.person{display:flex;align-items:center;gap:10px;min-width:0}
+.person div{min-width:0}
+.person b{display:block;overflow:hidden;text-overflow:ellipsis;font:bold 17px/1.5 system-ui}
+.avatar{flex:none;width:43px;aspect-ratio:1;border-radius:14px;background:#253d59;color:#acd6ff;display:grid;place-items:center;font:bold 16px system-ui}
+article:nth-child(3n+1) .avatar{background:#154440;color:#79e7ce}
+article:nth-child(3n) .avatar{background:#373157;color:#d4beff}
+.status{color:var(--green);font-size:12px;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.status:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.warn{color:#ffd090}
+.bad{color:var(--red)}
+.usage{margin:17px 0 7px;font-size:13px}
+.bar{background:#293b52;border-radius:20px;overflow:hidden;height:6px}
+.bar div{height:100%;border-radius:20px}
+.info{margin:12px 0 16px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+.actions button{flex:1;font-size:14px}
+.charge{background:#153b3e;color:#79ecd5;border-color:#235454}
+#more{margin:18px auto;display:flex}
+[hidden]{display:none!important}
+dialog{background:var(--panel);padding:0;color:inherit;border:1px solid #344962;border-radius:24px;width:min(520px,96vw);max-height:92dvh;overscroll-behavior:contain}
+dialog::backdrop{background:#020811bf;backdrop-filter:blur(4px)}
+body:has(dialog[open]){overflow:hidden}
+dialog header,footer{position:sticky;z-index:2;background:var(--panel);padding:14px 18px;margin:0}
+dialog header{top:0;border-bottom:1px solid var(--line)}
+footer{bottom:0;padding-bottom:calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+footer button{width:100%}
+#close{font:25px system-ui;width:44px;min-height:44px;padding:0}
+.content{padding:16px 18px}
+label,legend{display:block;font-size:14px;color:#c9d8e9}
+input,select{font-size:16px;width:100%}
+label input,label select{display:block;margin-top:5px}
+fieldset{min-width:0;padding:0;border:0;margin:0}
+.stack{display:grid;gap:15px;min-width:0}
+.switch{display:flex;gap:7px}
+.switch button{flex:1;padding:6px;font-size:14px}
+#quick button{min-height:39px;font-size:13px}
+#groups{max-height:200px;overflow:auto}
+.choice{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);min-height:46px;cursor:pointer}
+.choice input{width:19px;height:19px;min-height:0;margin:0;accent-color:var(--green)}
+#summary,#hint{border-radius:14px;padding:12px;background:#0c1929;overflow-wrap:anywhere;line-height:2;font-size:14px}
+#cost{color:var(--green);font-size:17px}
+#error{color:var(--red);font-size:14px;margin-bottom:8px}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#d2fff3;color:#0b3331;border-radius:15px;width:max-content;max-width:92vw;padding:12px 18px;box-shadow:0 6px 28px #0005}
+@media(max-width:600px){
+main{padding-top:12px}nav{margin-bottom:12px}article{padding:14px}.metrics{padding:13px 0}.metrics small{font-size:12px}
+dialog{margin:auto 0 0;width:100%;max-width:100%;border-radius:22px 22px 0 0;max-height:94dvh}
+}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:enter .18s ease-out}@keyframes enter{from{transform:translateY(18px);opacity:.5}}}
+</style>
+<main>
+<nav><a id="back" href="./">‹ داشبورد</a><b id="brand">شاهراه</b><a id="history" href="./?view=users">ریز مصرف و حذف بدون هزینه</a></nav>
+<header><h1>مدیریت کاربران</h1><button id="new" class="primary" disabled><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M19 7v6m-3-3h6"/></svg>کاربر جدید</button></header>
+<section class="metrics">
+<div><small>کل کاربران</small><b id="count">—</b></div>
+<div><small>فعال</small><b id="active">—</b></div>
+<div><small>بدهی من (تومان)</small><b id="debt">—</b></div>
+</section>
+<p class="muted" id="presence" role="status"></p>
+<div class="search"><input id="query" type="search" placeholder="جستجوی نام کاربری یا شناسه" aria-label="جستجوی کاربران"><button id="reload" aria-label="تازه‌سازی"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg></button></div>
+<div id="filters"></div><div id="cards"></div><button id="more" hidden>نمایش بیشتر</button>
+</main>
+<dialog id="modal" aria-labelledby="title">
+<form id="form">
+<header><h2 id="title"></h2><button id="close" type="button" aria-label="بستن">×</button></header>
+<div class="content stack">
+<div id="hint"></div>
+<div id="modes" class="switch"><button type="button" id="add">افزایش حجم</button><button type="button" id="renew">تمدید از نو</button></div>
+<fieldset id="profile" class="stack">
+<div><label for="username">نام کاربری</label><div class="row"><input id="username" autocomplete="off" dir="ltr" placeholder="Username" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}" title="۳ تا ۳۲ کاراکتر انگلیسی"><button type="button" id="random">پیشنهاد</button></div></div>
+<label>وضعیت<select id="status"></select></label>
+</fieldset>
+<fieldset id="pack" class="stack">
+<label><span id="volumeLabel">حجم (گیگابایت)</span><input type="number" id="volume" min="1" max="100000" inputmode="numeric" required></label>
+<div class="switch" id="quick"></div>
+</fieldset>
+<fieldset id="period">
+<label>تاریخ انقضا به وقت تهران<input id="date" dir="ltr" required placeholder="۱۴۰۵/۰۹/۰۱"></label>
+<div class="switch" id="days" style="margin-top:8px"></div>
+</fieldset>
+<fieldset class="stack" id="options">
+<label>محدودیت دستگاه (HWID)<input type="number" id="devices" min="1" inputmode="numeric" placeholder="پیش‌فرض مدیر"><small id="deviceHelp"></small></label>
+<div class="stack">
+<label>گروه‌های مجاز<input id="groupSearch" type="search" placeholder="جستجوی گروه"></label>
+<label class="choice"><input type="checkbox" id="all">انتخاب همهٔ نتایج</label>
+<div id="groups"></div>
+</div>
+</fieldset>
+<div id="summary" hidden></div>
+</div>
+<footer><div role="alert" id="error"></div><button id="submit" class="primary">بررسی و ادامه</button></footer>
+</form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const fa = value => Number(value).toLocaleString('fa-IR',{maximumFractionDigits:2});
+const ascii = text => text.replace(/[۰-۹٠-٩]/g,x=>String(x.charCodeAt(0)%16));
+const gib = 2**30;
+const labels = {active:'فعال',limited:'اتمام حجم',disabled:'غیرفعال',expired:'منقضی',on_hold:'در انتظار'};
+const calendar = new Intl.DateTimeFormat('fa-IR-u-ca-persian-nu-latn',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'});
+const dateText = seconds => calendar.format(new Date(seconds*1000));
+const now = () => Math.floor(Date.now()/1000);
+let state,filter='all',pageSize=12,current,action,pending,busy=false,expiry,toastTimer;
+function parseDate(){
+  if(!$('date').value && action==='edit')return current.expire;
+  const parts=ascii($('date').value.trim()).split(/[-/]/).map(Number);
+  if(parts.length!==3) throw Error('تاریخ شمسی را به صورت سال/ماه/روز وارد کنید.');
+  const [year,month,day]=parts;
+  const text=[year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('/');
+  if(expiry && dateText(expiry)===text) return expiry;
+  for(let offset=0;offset<=366;offset++){
+    const stamp=now()+offset*86400;
+    if(dateText(stamp)===text) return stamp;
+  }
+  throw Error('تاریخ شمسی را بررسی کنید.');
+}
+function node(tag,cls,text){
+  const el=document.createElement(tag);
+  el.className=cls;
+  if(text!==undefined) el.textContent=text;
+  return el;
+}
+function button(text,callback,cls=''){
+  const b=node('button',cls,text);
+  b.type='button';
+  b.onclick=callback;
+  return b;
+}
+function toast(text){
+  clearTimeout(toastTimer);
+  $('toast').textContent=text;
+  $('toast').hidden=false;
+  toastTimer=setTimeout(()=>$('toast').hidden=true,4200);
+}
+async function api(data){
+  const r=await fetch('api/customers',data?{method:'POST',headers:{'Content-Type':'application/json','X-Customer-Action':'1'},body:JSON.stringify(data)}:{});
+  const result=await r.json();
+  if(!r.ok) throw Error(r.status===401?'دوباره وارد پنل شوید.':result.error);
+  return result;
+}
+function render(){
+  const query=ascii($('query').value.trim()).toLowerCase();
+  const matches=state.users.filter(u=>(filter==='all'||filter===u.status)&&
+    (u.username.toLowerCase().includes(query)||String(u.id)===query.replace('#','')));
+  $('cards').replaceChildren();
+  for(const u of matches.slice(0,pageSize)){
+    const card=node('article','');
+    const head=node('div','row'), person=node('div','person'), title=node('div','');
+    const name=node('b','',u.username);
+    name.dir='ltr';
+    title.append(name,node('small','','شناسه '+fa(u.id)));
+    person.append(node('span','avatar',u.username.slice(0,2).toUpperCase()),title);
+    head.append(person,node('span','status '+(u.status==='active'?'':u.status==='on_hold'?'warn':'bad'),labels[u.status]||u.status));
+    const pct=u.quota?Math.min(100,Math.round(u.used/u.quota*100)):0;
+    const usage=node('div','row usage');
+    usage.append(node('span','',fa(u.used/gib)+' از '+(u.quota?fa(u.quota/gib)+' گیگابایت':'نامحدود')),node('span','muted',u.quota?fa(pct)+'٪':''));
+    const bar=node('div','bar'),fill=node('div','');
+    fill.style.width=pct+'%';
+    fill.style.background=pct>=90?'#ff8b89':pct>=75?'#f8bc65':'#45d6b3';
+    bar.append(fill);
+    const info=node('div','row info');
+    const left=Math.ceil((u.expire-now())/86400);
+    info.append(node('span',left<=3 && u.expire?'warn':'',u.expire?(left>0?fa(left)+' روز تا انقضا':'مهلت تمام شد'):'بدون تاریخ'),node('span','',u.devices===0?'دستگاه نامحدود':u.devices?fa(u.devices)+' دستگاه':'دستگاه پیش‌فرض'));
+    const registered=node('div',u.devices>0 && u.registered>u.devices?'warn':'muted',
+      (u.recent?'● آنلاین · ':'')+fa(u.registered)+' دستگاه ثبت‌شده'+
+      (u.devices>0 && u.registered>u.devices?' · بیش از سقف':u.devices>0 && u.registered===u.devices?' · ظرفیت تکمیل':''));
+    const buttons=node('div','actions');
+    buttons.append(button('ویرایش',()=>openForm('edit',u)),button('شارژ مجدد',()=>openForm('add',u),'charge'));
+    buttons.hidden=!state.edit;
+    card.append(head,usage,bar,info,registered,buttons);
+    $('cards').append(card);
+  }
+  if(!matches.length) $('cards').append(node('p','muted','کاربری پیدا نشد.'));
+  $('more').hidden=matches.length<=pageSize;
+}
+async function refresh(){
+  try{
+    state=await api();
+    $('new').disabled=!state.create;
+    $('brand').textContent=state.preview?'شاهراه · نسخه آزمایشی':state.name;
+    $('back').hidden=$('history').hidden=state.preview;
+    $('count').textContent=fa(state.users.length);
+    $('active').textContent=fa(state.users.filter(u=>u.status==='active').length);
+    $('presence').textContent='آنلاین در ۲ دقیقهٔ اخیر · '+fa(state.online)+' نفر — کش ۳۰ ثانیه‌ای';
+    $('debt').textContent=fa(state.debt);
+    $('filters').replaceChildren();
+    for(const [key,label] of Object.entries({all:'همه',...labels})){
+      const b=button(label,()=>{
+        filter=key; pageSize=12;
+        for(const item of $('filters').children) item.setAttribute('aria-pressed',String(item===b));
+        render();
+      });
+      b.setAttribute('aria-pressed',String(key===filter));
+      $('filters').append(b);
+    }
+    render();
+  }catch(e){toast(e.message)}
+}
+$('more').onclick=()=>{pageSize+=12;render()};
+$('query').oninput=()=>{pageSize=12;render()};
+$('reload').onclick=refresh;
+$('new').onclick=()=>openForm('create',null);
+$('close').onclick=()=>{if(!busy)$('modal').close()};
+$('modal').oncancel=e=>{if(busy)e.preventDefault()};
+$('random').onclick=()=>{$('username').value='user'+crypto.getRandomValues(new Uint32Array(1))[0].toString().slice(-6)};
+function chooseDays(days){
+  expiry=now()+86400*days;
+  $('date').value=dateText(expiry);
+}
+for(const v of [5,10,20,40]) $('quick').append(button(fa(v)+' گیگ',()=>{$('volume').value=v}));
+for(const v of [7,15,30,60]) $('days').append(button(fa(v)+' روز',()=>chooseDays(v)));
+function groupToggle(){
+  const visible=[...$('groups').children].filter(el=>!el.hidden);
+  $('all').checked=visible.length>0&&visible.every(el=>el.firstChild.checked);
+  $('all').disabled=!visible.length;
+}
+$('groupSearch').oninput=()=>{
+  for(const item of $('groups').children) item.hidden=!item.textContent.toLowerCase().includes($('groupSearch').value.toLowerCase());
+  groupToggle();
+};
+$('all').onchange=()=>{
+  for(const item of $('groups').children) if(!item.hidden)item.firstChild.checked=$('all').checked;
+};
+function openForm(mode,user){
+  current=user;
+  $('form').reset();
+  $('username').value=user?.username||'';
+  $('username').disabled=$('random').hidden=!!user;
+  $('status').replaceChildren();
+  const statuses=user?[...new Set([user.status,'active','disabled'])]:['active','on_hold'];
+  for(const key of statuses){
+    $('status').add(new Option(labels[key]||key,key,false,user?.status===key));
+  }
+  $('devices').min=state.limits.min_hwid_per_user||0;
+  $('deviceHelp').textContent=state.limits.min_hwid_per_user?'حداقل '+fa(state.limits.min_hwid_per_user)+' دستگاه · خالی برای سیاست پیش‌فرض':'خالی برای سیاست پیش‌فرض · صفر برای نامحدود';
+  $('devices').max=state.limits.max_hwid_per_user||100;
+  $('devices').value=user?.devices??'';
+  $('groups').replaceChildren();
+  for(const g of state.groups){
+    const row=node('label','choice'),box=node('input','');
+    box.type='checkbox';box.value=g.id;
+    box.checked=user?user.groups.includes(g.id):state.groups.length===1;
+    box.onchange=groupToggle;
+    row.append(box,document.createTextNode(g.name));
+    $('groups').append(row);
+  }
+  groupToggle();
+  $('volume').value=20;
+  setMode(mode);
+  $('modal').showModal();
+  $('modal').scrollTop=0;
+  $('close').focus();
+}
+function setMode(mode){
+  action=mode;
+  pending=null;
+  $('error').textContent='';
+  const charge=mode==='add'||mode==='renew';
+  $('title').textContent=mode==='create'?'کاربر جدید':(charge?'شارژ ':'ویرایش ')+current.username;
+  $('hint').hidden=!current;
+  if(current) $('hint').textContent='مصرف '+fa(current.used/gib)+' از '+(current.quota?fa(current.quota/gib)+' گیگابایت':'نامحدود')+(current.expire?' · انقضا '+dateText(current.expire):'');
+  $('modes').hidden=!charge;
+  for(const id of ['add','renew']) $(id).setAttribute('aria-pressed',String(mode===id));
+  for(const [id,hide] of Object.entries({profile:charge,options:charge,pack:mode==='edit',period:mode==='add'})){
+    $(id).hidden=$(id).disabled=hide;
+  }
+  $('volumeLabel').textContent=mode==='add'?'حجم اضافه (گیگابایت)':'حجم بسته (گیگابایت)';
+  $('date').required=mode!=='edit'||!!current.expire;
+  if(mode==='edit'){
+    expiry=current.expire;
+    $('date').value=expiry?dateText(expiry):'';
+  }else chooseDays(30);
+  $('summary').hidden=true;
+  $('submit').textContent='بررسی و ادامه';
+}
+$('add').onclick=()=>setMode('add');
+$('renew').onclick=()=>setMode('renew');
+function review(){
+  if(action==='add'&&!current.quota)throw Error('این حساب حجم نامحدود دارد.');
+  const volume=action==='edit'?0:Number($('volume').value);
+  const groups=[...$('groups').querySelectorAll('input:checked')].map(i=>Number(i.value));
+  if(['edit','create'].includes(action)&&!groups.length)throw Error('حداقل یک گروه انتخاب کنید.');
+  const expire=action==='add'?current.expire:parseDate();
+  if(volume && state.limits.data_limit_max && volume*gib+(action==='add'?current.quota:0)>state.limits.data_limit_max)
+    throw Error('سقف مجاز حساب '+fa(state.limits.data_limit_max/gib)+' گیگابایت است.');
+  if(action!=='add' && expire && expire!==current?.expire && (expire<=now() || expire-now()>(state.limits.expire_max||315360000)))
+    throw Error('تاریخ انقضا را در بازه مجاز انتخاب کنید.');
+  const data={action,volume,expire,groups,rate:state.rate,id:current?.id,version:current?.version,
+    username:$('username').value,status:$('status').value,devices:$('devices').value?Number($('devices').value):null,
+    request:crypto.randomUUID().replaceAll('-','')};
+  const box=$('summary');
+  box.replaceChildren(node('h2','',data.username));
+  if(action==='renew')box.append(node('p','warn','مصرف صفر می‌شود و حجم باقی‌مانده از بین می‌رود. هزینهٔ کامل بسته ثبت می‌شود.'));
+  if(action==='add')box.append(node('p','','مصرف قبلی و تاریخ انقضا حفظ می‌شود.'));
+  if(volume)box.append(node('p','','سقف جدید '+fa(volume+(action==='add'?current.quota/gib:0))+' گیگابایت'));
+  if(expire)box.append(node('p','','انقضا '+dateText(expire)));
+  if(action==='edit'||action==='create'){
+    box.append(node('p','',labels[data.status]+' · '+(data.devices===0?'دستگاه نامحدود':data.devices?fa(data.devices)+' دستگاه':'سیاست پیش‌فرض دستگاه')));
+    box.append(node('p','',state.groups.filter(g=>groups.includes(g.id)).map(g=>g.name).join('، ')));
+  }
+  const cost=node('p','','افزایش بدهی '+fa(volume*state.rate)+' تومان');
+  cost.id='cost';
+  box.append(cost);
+  box.append(button('اصلاح اطلاعات',()=>{
+    for(const el of document.querySelectorAll('.content > fieldset, #modes')) el.hidden=el.disabled;
+    $('modes').hidden=!['add','renew'].includes(action);
+    box.hidden=true;pending=null;$('submit').textContent='بررسی و ادامه';$('error').textContent='';
+  }));
+  pending=data;
+  for(const el of document.querySelectorAll('.content > fieldset, #modes')) el.hidden=true;
+  box.hidden=false;
+  $('modal').scrollTop=0;
+  $('submit').textContent='تأیید و ثبت';
+}
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  if(busy)return;
+  $('error').textContent='';
+  try{
+    if(!pending){review();return}
+    busy=true;$('submit').disabled=true;
+    await api(pending);
+    $('modal').close();
+    await refresh();
+    toast('تغییرات ثبت شد.');
+  }catch(e){$('error').textContent=e.message}
+  finally{busy=false;$('submit').disabled=false}
+};
+refresh();
+</script>
+</html>
