@@ -46,7 +46,7 @@ def policy(app, aid):
     return dict(name=row["username"], limits=json.loads(row["limits"]) or {},
                 groups=[g for g in groups if allowed is None or g["id"] in allowed],
                 create=permission(row, "create") and not access.get("require_template"),
-                edit=permission(row, "update"))
+                edit=permission(row, "update"), delete=permission(row, "delete"))
 
 
 def users(app, aid):
@@ -101,9 +101,9 @@ def dashboard(app, aid):
 
 def validate(app, aid, data, profile):
     action = data.get("action")
-    require(action in ("create", "edit", "add", "renew"), "عملیات نامعتبر است.")
+    require(action in ("create", "edit", "add", "renew", "delete"), "عملیات نامعتبر است.")
     create = action == "create"
-    require(profile["create" if create else "edit"], "مجوز این عملیات را ندارید.")
+    require(profile[action if action in ("create", "delete") else "edit"], "مجوز این عملیات را ندارید.")
     limits = profile["limits"]
     current = None
     if create:
@@ -118,6 +118,9 @@ def validate(app, aid, data, profile):
         current = next((u for u in users(app, aid) if u["id"] == data.get("id")), None)
         require(current and current["version"] == data.get("version"), "اطلاعات تغییر کرده است. فهرست را تازه کنید.")
         username = current["username"]
+        if action == "delete":
+            require(data.get("confirm") == username, "نام کاربری را برای حذف تأیید کنید.")
+            return current, username, {}, 0
     fields = {}
     if action in ("create", "edit"):
         status = data.get("status")
@@ -169,6 +172,9 @@ def write_panel(app, profile, current, action, fields):
         pay._panel_request("PUT", f"/api/user/by-id/{uid}/set_owner?{query}")
     else:
         uid = current["id"]
+        if action == "delete":
+            pay._panel_request("DELETE", f"/api/user/by-id/{uid}")
+            return uid
         if action == "renew":
             pay._panel_request("POST", f"/api/user/by-id/{uid}/reset")
         pay._panel_request("PUT", f"/api/user/by-id/{uid}", fields)
@@ -208,8 +214,20 @@ def change(app, aid, data, writer=write_panel):
         db.execute("INSERT INTO customer_actions VALUES(?,?,?,?,?,?,?,?)",
                    (aid,request,digest,name,action,volume*summary["price"],"pending",int(time.time())))
         try:
+            if action == "delete":
+                db.execute("BEGIN IMMEDIATE")
+                snapshot = app.panel_query("""SELECT id,username,status,data_limit,used_traffic,
+                    created_at,edit_at,expire FROM users WHERE admin_id=?""", [aid])
+                controls.observe(db,aid,snapshot)
+                ledger.scan_admin(db,aid,snapshot,as_int=app.as_int)
+                db.commit()
+                validate(app,aid,data,policy(app,aid))
             uid = writer(app, profile, current, action, fields)
-            saved = next(u for u in users(app, aid) if u["id"] == uid and u["username"] == name)
+            if action == "delete":
+                require(not app.panel_query("SELECT id FROM users WHERE id=?", [uid]),
+                        "حذف تأیید نشد.")
+            else:
+                saved = next(u for u in users(app, aid) if u["id"] == uid and u["username"] == name)
             for key, value in fields.items():
                 target = {"group_ids":"groups","data_limit":"quota","hwid_limit":"devices"}.get(key,key)
                 if target in saved:

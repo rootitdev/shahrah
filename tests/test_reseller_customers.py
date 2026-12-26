@@ -130,3 +130,18 @@ def test_subscription_requires_current_owner(panel,monkeypatch):
         raise OSError
     monkeypatch.setattr(customers.http.client,"HTTPConnection",unavailable)
     assert customers.subscription(app,panel.SELLER,data)==dict(url=detail["subscription_url"],links=[])
+
+
+def test_delete_preserves_debt(panel):
+    apply(panel, command(panel, "add", 20))
+    before = panel.customers.dashboard(panel.app, panel.SELLER)
+    user = before["users"][0]
+    data = command(panel, "delete", 0)
+    with pytest.raises(ValueError):
+        apply(panel, data)
+    data["confirm"] = user["username"]
+    apply(panel, data)
+    apply(panel, data)
+    after = panel.customers.dashboard(panel.app, panel.SELLER)
+    assert after["debt"] == before["debt"] == 53600
+    assert user["id"] not in [u["id"] for u in after["users"]]

@@ -28,7 +28,7 @@ def seed(folder):
         CREATE TABLE admins(id,username,status,created_at,role_id,permission_overrides);
         CREATE TABLE admin_roles(id,permissions,limits,access);
         INSERT INTO admins VALUES(12,'Demo','active','2025-01-01',2,'{}');
-        INSERT INTO admin_roles VALUES(2,'{"users":{"create":true,"update":true}}',
+        INSERT INTO admin_roles VALUES(2,'{"users":{"create":true,"update":true,"delete":true}}',
           '{"data_limit_max":1073741824000,"max_hwid_per_user":6,"expire_max":5184000}',
           '{"allowed_group_ids":[1,2,3]}');
         CREATE TABLE groups(id,name,is_disabled);
@@ -55,6 +55,9 @@ def seed(folder):
 
 def simulate(context, profile, current, action, fields):
     with closing(sqlite3.connect(context.PG_PATH)) as db, db:
+        if action == "delete":
+            db.execute("DELETE FROM users WHERE id=? AND admin_id=?", (current["id"],SELLER))
+            return current["id"]
         fields = fields.copy()
         groups = fields.pop("group_ids",None)
         fields.pop("data_limit_reset_strategy",None)

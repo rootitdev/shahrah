@@ -3410,6 +3410,16 @@ body.ro:not(.plans) #page-shop .plan-panel,
 @media (max-width:420px) {
   .actions { grid-template-columns:1fr; }
 }
+@media (max-width: 720px) {
+  .shell:has(#page-waives:not([hidden])) {grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;align-content:start}
+  #page-waives > header { min-height: 0; padding-block: 12px; }
+  #waives-box table, #waives-box tbody { display: block; width: 100%; }
+  #waives-box thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #waives-box tr { display: grid; border: 1px solid #293a52; border-radius: 12px; margin-block: 8px; padding: 6px 10px; }
+  #waives-box td { display: block; min-width: 0; padding: 7px 0; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+  #waives-box td::before { content: attr(data-label); display: block; color: #a0b2c9; font-size: 12px; margin-block-end: 2px; }
+  #waives-box td:last-child { border-bottom: 0; }
+}
 </style>
 </head>
 <body>
@@ -4878,15 +4888,15 @@ async function loadWaives(){
   if (!items.length){ box.innerHTML = '<div class="empty">درخواست حذفی وجود ندارد</div>'; return; }
   box.innerHTML = `<table><thead><tr><th>زمان</th><th>ادمین</th><th>کاربر</th><th>مصرف</th><th>سقف / بدهی</th><th>مبلغ</th><th>دلیل</th><th>انقضا</th><th></th></tr></thead><tbody>${
     items.map(w => `<tr>
-      <td>${new Date(w.ts*1000).toLocaleString('fa-IR')}</td>
-      <td>#${w.admin_id}</td>
-      <td><b>${esc(w.username)}</b><div class="mut">id=${w.user_id}</div></td>
-      <td class="num"><b>${esc(w.used_h || fmtGibClient(w.used_bytes))}</b></td>
-      <td class="mut" style="font-size:12px">سقف ${esc(w.limit_h || fmtGibClient(w.limit_bytes))}<div>بدهی حجم ${esc(w.delta_h || fmtGibClient(w.delta_bytes))}</div></td>
-      <td class="num">${Number(w.toman||0).toLocaleString('fa-IR')}</td>
-      <td class="mut" style="font-size:12px">${esc(w.reason||'')}<div>توسط ${esc(w.requested_by||'')}</div></td>
-      <td>${new Date(w.expires_ts*1000).toLocaleString('fa-IR')}</td>
-      <td>${readOnly ? (w.status||'pending') : `<button class="btn wa-ok" data-id="${w.id}" type="button">تأیید</button> <button class="ghost wa-no" data-id="${w.id}" type="button">رد</button>`}</td>
+      <td data-label="زمان">${new Date(w.ts*1000).toLocaleString('fa-IR')}</td>
+      <td data-label="ادمین">#${w.admin_id}</td>
+      <td data-label="کاربر"><b>${esc(w.username)}</b><div class="mut">id=${w.user_id}</div></td>
+      <td data-label="مصرف" class="num"><b>${esc(w.used_h || fmtGibClient(w.used_bytes))}</b></td>
+      <td data-label="سقف / بدهی حجم" class="mut" style="font-size:12px">سقف ${esc(w.limit_h || fmtGibClient(w.limit_bytes))}<div>بدهی حجم ${esc(w.delta_h || fmtGibClient(w.delta_bytes))}</div></td>
+      <td data-label="مبلغ (تومان)" class="num">${Number(w.toman||0).toLocaleString('fa-IR')}</td>
+      <td data-label="دلیل" class="mut" style="font-size:12px">${esc(w.reason||'')}<div>توسط ${esc(w.requested_by||'')}</div></td>
+      <td data-label="انقضا">${new Date(w.expires_ts*1000).toLocaleString('fa-IR')}</td>
+      <td data-label="وضعیت درخواست">${readOnly ? (w.status||'pending') : `<button class="btn wa-ok" data-id="${w.id}" type="button">تأیید</button> <button class="ghost wa-no" data-id="${w.id}" type="button">رد</button>`}</td>
     </tr>`).join('')}</tbody></table>`;
   if (!readOnly) {
     box.querySelectorAll('.wa-ok').forEach(b => b.onclick = () => decideWaive(Number(b.dataset.id), true));

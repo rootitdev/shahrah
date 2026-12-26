@@ -315,6 +315,17 @@ async function shareUser(u){
     body.append(details);
   }catch(e){if(session===shareSession)body.replaceChildren(node('p','warn',e.message));}
 }
+async function deleteUser(u){
+  const confirmation=prompt('حذف حساب '+u.username+' دسترسی کاربر را قطع می‌کند. بدهی باقی می‌ماند. برای تأیید، نام کاربری را وارد کنید.');
+  if(confirmation===null)return;
+  if(confirmation!==u.username)return toast('نام کاربری مطابقت ندارد.');
+  try{
+    await api({action:'delete',id:u.id,version:u.version,confirm:confirmation,
+      rate:state.rate,request:crypto.randomUUID().replaceAll('-','')});
+    await refresh();
+    toast('حساب حذف شد. بدهی محفوظ است.');
+  }catch(error){toast(error.message)}
+}
 function render(){
   const query=ascii($('query').value.trim()).toLowerCase();
   const matches=state.users.filter(u=>(filter==='all'||filter===u.status)&&
@@ -352,6 +363,7 @@ function render(){
     }
     card.append(buttons);
     if(!state.preview)card.append(button('لینک اشتراک و QR',()=>shareUser(u),'shareBtn'));
+    if(state.delete)card.append(button('حذف حساب',()=>deleteUser(u),'bad'));
     $('cards').append(card);
   }
   if(!matches.length) $('cards').append(node('p','muted','کاربری پیدا نشد.'));
