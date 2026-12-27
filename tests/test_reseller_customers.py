@@ -145,3 +145,30 @@ def test_delete_preserves_debt(panel):
     after = panel.customers.dashboard(panel.app, panel.SELLER)
     assert after["debt"] == before["debt"] == 53600
     assert user["id"] not in [u["id"] for u in after["users"]]
+
+@pytest.mark.parametrize("paid", [0, 40, 80, 100])
+def test_reduce_then_add_keeps_sales_and_debt(panel, paid):
+    app, aid, gib = panel.app, panel.SELLER, panel.customers.GIB
+    uid = panel.customers.users(app, aid)[0]["id"]
+    with sqlite3.connect(app.PG_PATH) as pg:
+        pg.execute("UPDATE users SET data_limit=?,used_traffic=? WHERE id=?", (100*gib,20*gib,uid))
+    with app.db() as db:
+        db.execute("UPDATE ledger SET billed_bytes=? WHERE admin_id=? AND user_id=?", (paid*gib,aid,uid))
+    def total():
+        return app.build_rows(aid, with_network=False)["total"]
+    before = total()
+    with pytest.raises(ValueError):
+        apply(panel, command(panel, "reduce", 20))
+    reduction = command(panel, "reduce", 50)
+    apply(panel,reduction)
+    apply(panel,reduction)
+    assert total()==before
+    after = panel.customers.users(app, aid)[0]
+    assert after["quota"]==50*gib and after["used"]==20*gib
+    apply(panel,command(panel,"add",10))
+    assert panel.customers.users(app,aid)[0]["quota"]==60*gib
+    assert total()==before+10*2680
+    orphan = next((r for r in app.build_rows(aid,with_network=False)["users"] if r["id"]<0),None)
+    if orphan:
+        with pytest.raises(ValueError):
+            app.request_waive(aid,orphan["id"],"test","seller")

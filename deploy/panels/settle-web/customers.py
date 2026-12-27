@@ -101,7 +101,7 @@ def dashboard(app, aid):
 
 def validate(app, aid, data, profile):
     action = data.get("action")
-    require(action in ("create", "edit", "add", "renew", "delete"), "عملیات نامعتبر است.")
+    require(action in ("create", "edit", "add", "renew", "delete", "reduce"), "عملیات نامعتبر است.")
     create = action == "create"
     require(profile[action if action in ("create", "delete") else "edit"], "مجوز این عملیات را ندارید.")
     limits = profile["limits"]
@@ -121,6 +121,11 @@ def validate(app, aid, data, profile):
         if action == "delete":
             require(data.get("confirm") == username, "نام کاربری را برای حذف تأیید کنید.")
             return current, username, {}, 0
+    if action == "reduce":
+        limit = number(data.get("volume"), 1, 100000) * GIB
+        require(current["quota"] and current["used"] < limit < current["quota"],
+                "سقف جدید باید از مصرف فعلی بیشتر و از سقف فعلی کمتر باشد.")
+        return current, username, {"data_limit":limit}, 0
     fields = {}
     if action in ("create", "edit"):
         status = data.get("status")
@@ -209,7 +214,7 @@ def change(app, aid, data, writer=write_panel):
         if current:
             old = next(r for r in summary["users"] if r["id"] == current["id"])
             require(not old["waive_pending"], "درخواست حذف این حساب در حال بررسی است.")
-            if volume:
+            if volume or action == "reduce":
                 require(old["limit"] == current["quota"], "سقف ثبت‌شده نیاز به بررسی دارد.")
         db.execute("INSERT INTO customer_actions VALUES(?,?,?,?,?,?,?,?)",
                    (aid,request,digest,name,action,volume*summary["price"],"pending",int(time.time())))
@@ -222,27 +227,36 @@ def change(app, aid, data, writer=write_panel):
                 ledger.scan_admin(db,aid,snapshot,as_int=app.as_int)
                 db.commit()
                 validate(app,aid,data,policy(app,aid))
+            if action == "reduce":
+                current, _, _, _ = validate(app, aid, data, policy(app, aid))
             uid = writer(app, profile, current, action, fields)
             if action == "delete":
                 require(not app.panel_query("SELECT id FROM users WHERE id=?", [uid]),
                         "حذف تأیید نشد.")
             else:
                 saved = next(u for u in users(app, aid) if u["id"] == uid and u["username"] == name)
-            for key, value in fields.items():
-                target = {"group_ids":"groups","data_limit":"quota","hwid_limit":"devices"}.get(key,key)
-                if target in saved:
-                    require(saved[target] == value, "تأیید تغییرات لازم است.")
+                for key, value in fields.items():
+                    target = {"group_ids":"groups","data_limit":"quota","hwid_limit":"devices"}.get(key,key)
+                    if target in saved:
+                        require(saved[target] == value, "تأیید تغییرات لازم است.")
             db.execute("BEGIN IMMEDIATE")
-            if action == "renew":
-                # Preserve the outstanding previous period as a separate archived track.
-                if old["delta"]:
-                    archive = db.execute("SELECT min(0,coalesce(min(user_id),0))-1 FROM user_track").fetchone()[0]
+            if action in ("renew", "reduce"):
+                next_limit = fields["data_limit"]
+                retained_billed = 0 if action == "renew" else min(old["billed"], next_limit)
+                retained_delta = 0 if action == "renew" else next_limit - retained_billed
+                archived_delta = old["delta"] - retained_delta
+                if archived_delta:
+                    archive = db.execute("""SELECT min(0,coalesce(min(user_id),0))-1 FROM
+                        (SELECT user_id FROM user_track UNION ALL SELECT user_id FROM ledger)""").fetchone()[0]
                     db.execute("""INSERT INTO user_track(admin_id,user_id,username,last_limit,last_used,
                         first_seen,last_seen,deleted) VALUES(?,?,?,?,?,?,?,1)""",
-                        (aid,archive,name+" · دوره قبل",old["delta"],0,time.time(),time.time()))
+                        (aid,archive,name+" · دوره قبل",archived_delta,0,time.time(),time.time()))
                 db.execute("DELETE FROM ledger WHERE admin_id=? AND user_id=?", (aid,uid))
+                if retained_billed:
+                    db.execute("INSERT INTO ledger(admin_id,user_id,billed_bytes) VALUES(?,?,?)",
+                               (aid,uid,retained_billed))
                 db.execute("UPDATE user_track SET last_limit=? WHERE admin_id=? AND user_id=?",
-                           (fields["data_limit"],aid,uid))
+                           (next_limit,aid,uid))
             live = app.panel_query("""SELECT id,username,status,data_limit,used_traffic,created_at,
                 edit_at,expire FROM users WHERE admin_id=?""", [aid])
             controls.observe(db,aid,live)

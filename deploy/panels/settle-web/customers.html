@@ -362,6 +362,8 @@ function render(){
       buttons.append(button('مدیریت دستگاه‌ها',()=>hardware(u),'deviceBtn'));
     }
     card.append(buttons);
+    if(state.edit && u.quota && Math.floor((u.quota-1)/gib)>Math.floor(u.used/gib))
+      card.append(button('کاهش سقف حجم',()=>openForm('reduce',u),'shareBtn'));
     if(!state.preview)card.append(button('لینک اشتراک و QR',()=>shareUser(u),'shareBtn'));
     if(state.delete)card.append(button('حذف حساب',()=>deleteUser(u),'bad'));
     $('cards').append(card);
@@ -456,17 +458,19 @@ function setMode(mode){
   pending=null;
   $('error').textContent='';
   const charge=mode==='add'||mode==='renew';
-  $('title').textContent=mode==='create'?'کاربر جدید':(charge?'شارژ ':'ویرایش ')+current.username;
+  const reduce=mode==='reduce';
+  $('title').textContent=mode==='create'?'کاربر جدید':(reduce?'کاهش سقف ':charge?'شارژ ':'ویرایش ')+current.username;
   $('hint').hidden=!current;
   if(current) $('hint').textContent='مصرف '+fa(current.used/gib)+' از '+(current.quota?fa(current.quota/gib)+' گیگابایت':'نامحدود')+(current.expire?' · انقضا '+dateText(current.expire):'');
   $('modes').hidden=!charge;
   for(const id of ['add','renew']) $(id).setAttribute('aria-pressed',String(mode===id));
-  for(const [id,hide] of Object.entries({profile:charge,options:charge,pack:mode==='edit',period:mode==='add'})){
+  for(const [id,hide] of Object.entries({profile:charge||reduce,options:charge||reduce,pack:mode==='edit',period:mode==='add'||reduce})){
     $(id).hidden=$(id).disabled=hide;
   }
-  $('volumeLabel').textContent=mode==='add'?'حجم اضافه (گیگابایت)':'حجم بسته (گیگابایت)';
+  $('volumeLabel').textContent=reduce?'سقف جدید (گیگابایت)':mode==='add'?'حجم اضافه (گیگابایت)':'حجم بسته (گیگابایت)';
   $('date').required=mode!=='edit'||!!current.expire;
-  if(mode==='edit'){
+  if(reduce){$('volume').value=Math.floor(current.used/gib)+1;}
+  else if(mode==='edit'){
     expiry=current.expire;
     $('date').value=expiry?dateText(expiry):'';
   }else chooseDays(30);
@@ -480,8 +484,10 @@ function review(){
   const volume=action==='edit'?0:Number($('volume').value);
   const groups=[...$('groups').querySelectorAll('input:checked')].map(i=>Number(i.value));
   if(['edit','create'].includes(action)&&!groups.length)throw Error('حداقل یک گروه انتخاب کنید.');
-  const expire=action==='add'?current.expire:parseDate();
-  if(volume && state.limits.data_limit_max && volume*gib+(action==='add'?current.quota:0)>state.limits.data_limit_max)
+  const expire=['add','reduce'].includes(action)?current.expire:parseDate();
+  if(action==='reduce'&&(volume*gib<=current.used || volume*gib>=current.quota))
+    throw Error('سقف جدید باید از مصرف فعلی بیشتر و از سقف فعلی کمتر باشد.');
+  if(action!=='reduce' && volume && state.limits.data_limit_max && volume*gib+(action==='add'?current.quota:0)>state.limits.data_limit_max)
     throw Error('سقف مجاز حساب '+fa(state.limits.data_limit_max/gib)+' گیگابایت است.');
   if(action!=='add' && expire && expire!==current?.expire && (expire<=now() || expire-now()>(state.limits.expire_max||315360000)))
     throw Error('تاریخ انقضا را در بازه مجاز انتخاب کنید.');
@@ -498,7 +504,7 @@ function review(){
     box.append(node('p','',labels[data.status]+' · '+(data.devices===0?'دستگاه نامحدود':data.devices?fa(data.devices)+' دستگاه':'سیاست پیش‌فرض دستگاه')));
     box.append(node('p','',state.groups.filter(g=>groups.includes(g.id)).map(g=>g.name).join('، ')));
   }
-  const cost=node('p','','افزایش بدهی '+fa(volume*state.rate)+' تومان');
+  const cost=node('p','',action==='reduce'?'مصرف و تاریخ انقضا حفظ می‌شوند. مبلغ فروش قبلی و بدهی تغییری نمی‌کنند.':'افزایش بدهی '+fa(volume*state.rate)+' تومان');
   cost.id='cost';
   box.append(cost);
   box.append(button('اصلاح اطلاعات',()=>{

@@ -1534,13 +1534,16 @@ def format_tg_handle(raw: str) -> str:
     return "@" + s
 
 
-def scan_snapshot(conn, admin_id, users):
+def scan_snapshot(conn, admin_id, users, *, refresh=None):
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if refresh is not None:
+            users = refresh()
         if PG_PATH.is_file():
             controls.observe(conn,admin_id,users)
         ledger.scan_admin(conn,admin_id,users,as_int=as_int)
         conn.commit()
+        return users
     except Exception:
         conn.rollback()
         raise
@@ -1554,10 +1557,12 @@ def build_rows(admin_id: int, *, with_network: bool = True, lite: bool = False) 
     fields = "id,username,status,used_traffic,data_limit,created_at,expire"
     if PG_PATH.is_file():
         fields += ",edit_at"
-    users = panel_query(
-        f"SELECT {fields} FROM users WHERE admin_id=? ORDER BY username COLLATE NOCASE",
-        [admin_id],
-    )
+    def current_users():
+        return panel_query(
+            f"SELECT {fields} FROM users WHERE admin_id=? ORDER BY username COLLATE NOCASE",
+            [admin_id],
+        )
+    users = current_users()
     admins = panel_query("SELECT username FROM admins WHERE id=?", [admin_id])
     admin_name = (admins[0].get("username") if admins else "") or f"#{admin_id}"
     price = price_for(admin_id)
@@ -1566,7 +1571,7 @@ def build_rows(admin_id: int, *, with_network: bool = True, lite: bool = False) 
         births = dict(conn.execute("SELECT uid,born FROM account_state WHERE aid=?", (admin_id,))) if lite else {}
         if not lite or (PG_PATH.is_file() and any(
                 u.get("created_at") and births.get(u["id"]) != str(u["created_at"]) for u in users)):
-            scan_snapshot(conn, admin_id, users)
+            users = scan_snapshot(conn, admin_id, users, refresh=current_users)
         tracks = ledger.track_map(conn, admin_id)
         waives = ledger.pending_waive_map(conn, admin_id)
         renewed = {r[0] for r in conn.execute(
@@ -1752,14 +1757,15 @@ def scan_all_admins() -> None:
         if aid < 1:
             continue
         try:
-            users = panel_query(
-                ("SELECT id, username, status, used_traffic, data_limit,created_at,expire,edit_at FROM users WHERE admin_id=?"
-                 if PG_PATH.is_file() else "SELECT id, username, status, used_traffic, data_limit FROM users WHERE admin_id=?"),
-                [aid],
-            )
+            def current_users():
+                return panel_query(
+                    ("SELECT id, username, status, used_traffic, data_limit,created_at,expire,edit_at FROM users WHERE admin_id=?"
+                     if PG_PATH.is_file() else "SELECT id, username, status, used_traffic, data_limit FROM users WHERE admin_id=?"),
+                    [aid],
+                )
             conn = db()
             try:
-                scan_snapshot(conn, aid, users)
+                scan_snapshot(conn, aid, None, refresh=current_users)
                 ledger.expire_waives(conn)
             finally:
                 conn.close()
@@ -2289,6 +2295,8 @@ def request_waive(admin_id: int, user_id: int, reason: str, requested_by: str) -
     hit = next((u for u in info["users"] if int(u["id"]) == int(user_id)), None)
     if not hit:
         raise ValueError("کاربر در دفترچهٔ این ادمین پیدا نشد.")
+    if not hit["can_waive"]:
+        raise ValueError("درخواست بخشودگی برای این ردیف مجاز نیست.")
     used = int(hit.get("used") or 0)
     conn = db()
     try:
