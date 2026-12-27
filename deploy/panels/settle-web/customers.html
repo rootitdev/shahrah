@@ -57,7 +57,11 @@ article:nth-child(3n) .avatar{background:#373157;color:#d4beff}
 .actions{margin-top:12px;gap:6px}
 .actions button{flex:1;font-size:clamp(12px,3.2vw,14px);padding:6px 2px;white-space:nowrap}
 .actions .deviceBtn{flex:1.55}
-.shareBtn{width:100%;margin-top:8px;color:#ffd198;background:#38291c;border-color:#785434}
+.subscriptionActions{display:flex;gap:8px;margin-top:8px;align-items:stretch}
+.subscriptionActions .shareBtn{flex:1;min-width:0}
+.subscriptionActions .deleteIcon{display:grid;place-items:center;flex:0 0 44px;padding:0;color:var(--red)}
+.deleteIcon svg{width:19px;height:19px}
+.shareBtn{width:100%;color:#ffd198;background:#38291c;border-color:#785434}
 #share{margin:auto;width:min(374px,94vw);max-height:94dvh;border-radius:20px;box-shadow:0 18px 70px #0007}
 #share header{padding:7px 12px;gap:8px}
 #shareTitle{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -137,7 +141,7 @@ dialog{margin:auto 0 0;width:100%;max-width:100%;border-radius:22px 22px 0 0;max
 <header><h2 id="title"></h2><button id="close" type="button" aria-label="بستن">×</button></header>
 <div class="content stack">
 <div id="hint"></div>
-<div id="modes" class="switch"><button type="button" id="add">افزایش حجم</button><button type="button" id="renew">تمدید از نو</button></div>
+<div id="modes" class="switch"><button type="button" id="add">افزایش حجم</button><button type="button" id="reduce">کاهش حجم</button><button type="button" id="renew">تمدید از نو</button></div>
 <fieldset id="profile" class="stack">
 <div><label for="username">نام کاربری</label><div class="row"><input id="username" autocomplete="off" dir="ltr" placeholder="Username" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}" title="۳ تا ۳۲ کاراکتر انگلیسی"><button type="button" id="random">پیشنهاد</button></div></div>
 <label>وضعیت<select id="status"></select></label>
@@ -353,7 +357,7 @@ function render(){
       (u.recent?'● آنلاین · ':'')+fa(u.registered)+' دستگاه ثبت‌شده'+
       (u.devices>0 && u.registered>u.devices?' · بیش از سقف':u.devices>0 && u.registered===u.devices?' · ظرفیت تکمیل':''));
     const buttons=node('div','actions');
-    buttons.append(button('ویرایش',()=>openForm('edit',u)),button('شارژ مجدد',()=>openForm('add',u),'charge'));
+    buttons.append(button('ویرایش',()=>openForm('edit',u)),button('شارژ',()=>openForm('add',u),'charge'));
     buttons.hidden=!state.edit;
     card.append(head,usage,bar,info,registered);
     if(!state.preview){
@@ -362,10 +366,16 @@ function render(){
       buttons.append(button('مدیریت دستگاه‌ها',()=>hardware(u),'deviceBtn'));
     }
     card.append(buttons);
-    if(state.edit && u.quota && Math.floor((u.quota-1)/gib)>Math.floor(u.used/gib))
-      card.append(button('کاهش سقف حجم',()=>openForm('reduce',u),'shareBtn'));
-    if(!state.preview)card.append(button('لینک اشتراک و QR',()=>shareUser(u),'shareBtn'));
-    if(state.delete)card.append(button('حذف حساب',()=>deleteUser(u),'bad'));
+    const subscriptionActions=node('div','subscriptionActions');
+    if(!state.preview)subscriptionActions.append(button('لینک اشتراک و QR',()=>shareUser(u),'shareBtn'));
+    if(state.delete){
+      const remove=button('',()=>deleteUser(u),'deleteIcon');
+      remove.title='حذف حساب';
+      remove.setAttribute('aria-label','حذف حساب '+u.username);
+      remove.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
+      subscriptionActions.append(remove);
+    }
+    if(subscriptionActions.childElementCount)card.append(subscriptionActions);
     $('cards').append(card);
   }
   if(!matches.length) $('cards').append(node('p','muted','کاربری پیدا نشد.'));
@@ -462,8 +472,9 @@ function setMode(mode){
   $('title').textContent=mode==='create'?'کاربر جدید':(reduce?'کاهش سقف ':charge?'شارژ ':'ویرایش ')+current.username;
   $('hint').hidden=!current;
   if(current) $('hint').textContent='مصرف '+fa(current.used/gib)+' از '+(current.quota?fa(current.quota/gib)+' گیگابایت':'نامحدود')+(current.expire?' · انقضا '+dateText(current.expire):'');
-  $('modes').hidden=!charge;
-  for(const id of ['add','renew']) $(id).setAttribute('aria-pressed',String(mode===id));
+  $('modes').hidden=!(charge||reduce);
+  $('reduce').disabled=!current?.quota || Math.floor((current.quota-1)/gib)<=Math.floor(current.used/gib);
+  for(const id of ['add','reduce','renew']) $(id).setAttribute('aria-pressed',String(mode===id));
   for(const [id,hide] of Object.entries({profile:charge||reduce,options:charge||reduce,pack:mode==='edit',period:mode==='add'||reduce})){
     $(id).hidden=$(id).disabled=hide;
   }
@@ -473,11 +484,12 @@ function setMode(mode){
   else if(mode==='edit'){
     expiry=current.expire;
     $('date').value=expiry?dateText(expiry):'';
-  }else chooseDays(30);
+  }else {if(mode==='add'||mode==='renew')$('volume').value=20;chooseDays(30);}
   $('summary').hidden=true;
   $('submit').textContent='بررسی و ادامه';
 }
 $('add').onclick=()=>setMode('add');
+$('reduce').onclick=()=>setMode('reduce');
 $('renew').onclick=()=>setMode('renew');
 function review(){
   if(action==='add'&&!current.quota)throw Error('این حساب حجم نامحدود دارد.');
@@ -509,7 +521,7 @@ function review(){
   box.append(cost);
   box.append(button('اصلاح اطلاعات',()=>{
     for(const el of document.querySelectorAll('.content > fieldset, #modes')) el.hidden=el.disabled;
-    $('modes').hidden=!['add','renew'].includes(action);
+    $('modes').hidden=!['add','reduce','renew'].includes(action);
     box.hidden=true;pending=null;$('submit').textContent='بررسی و ادامه';$('error').textContent='';
   }));
   pending=data;
