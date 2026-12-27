@@ -36,8 +36,20 @@ def calculate(db, names, now):
     has_actions = db.execute("SELECT 1 FROM sqlite_master WHERE name='customer_actions'").fetchone()
     panel = first("SELECT min(stamp) FROM customer_actions WHERE status='done'") if has_actions else now
     covered = max(online,panel)
-    rows = {aid:dict(name=name, bars=[0]*6, old=[0]*4, new=[0]*4, gaps=[0]*6)
+    rows = {aid:dict(name=name, bars=[0]*6, old=[0]*4, new=[0]*4, gaps=[0]*6, last_settlement_gib=None)
             for aid,name in names.items()}
+
+    adjustments = ledger.adjustments(db)
+    for settlement in db.execute("""
+        SELECT s.id,s.admin_id,s.delta_bytes FROM settlement s
+        JOIN (
+            SELECT admin_id,MAX(id) AS id FROM settlement
+            WHERE kind='charge' AND COALESCE(method,'')='' GROUP BY admin_id
+        ) latest ON latest.id=s.id
+    """):
+        sid, aid, volume = settlement
+        if aid in rows:
+            rows[aid]["last_settlement_gib"] = (volume + adjustments.get(sid, (0, 0))[0]) / 2**30
 
     def record(aid, ts, volume, signup):
         if aid not in rows or not floor <= ts <= now:
@@ -84,7 +96,8 @@ def calculate(db, names, now):
                 volume = cap - (old.get("data_limit") or 0)
         record(aid,ts,None if volume is None else volume/2**30,op=="create")
     for r in rows.values():
-        r["ready"] = covered <= prev and not any(r["gaps"][-2:])
+        r["month_sales_gib"] = r["bars"][-1]
+        r["ready"] = length > 0 and covered <= prev and not any(r["gaps"][-2:])
     return dict(labels=[name for _,name in months], partial=[ts<covered for ts,_ in months],
                 days=int((length-1e-6)//86400)+1, rows=rows)
 

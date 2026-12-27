@@ -11,6 +11,9 @@
 #performance .bars{display:flex;align-items:end;gap:4px;margin:14px auto;max-width:540px}
 #performance .bars>div{flex:1;min-width:0;text-align:center;font-size:11px;overflow-wrap:anywhere}
 #performance svg{display:block;width:100%;height:90px}
+#performance .volume-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+#performance .volume-cards>div{background:#152a42;border:1px solid #2e4765;border-radius:12px;padding:10px;overflow-wrap:anywhere}
+#performance .volume-cards strong{display:block;color:#89edda;font-size:17px}
 #performance summary{cursor:pointer;overflow-wrap:anywhere}
 </style>
 <script>
@@ -41,7 +44,11 @@ async function performanceCard(){
  function details(r){
   const growth=change(r);
   const title=!r.ready?'سابقهٔ کامل برای مقایسه نداریم':growth===null?'فروش ماه قبل در این بازه صفر بوده':growth===0?'حجم فروش تغییری نکرده':badge(r,0)+(growth>0?' رشد حجم فروش':' افت حجم فروش');
-  return '<div style="margin-top:10px">'+title+'</div>'+chart(r)+'<div class="line"><span>شاخص</span><span>ماه قبل</span><span>این ماه</span><span>تغییر</span></div>'+
+  const last=r.last_settlement_gib;
+  const cards='<div class="volume-cards"><div>حجم آخرین تسویه<strong>'+
+   (last==null?'تسویه‌ای ثبت نشده':fmt(last)+' گیگ')+
+   '</strong></div><div>فروش ثبت‌شده این ماه<strong>'+fmt(r.month_sales_gib)+' گیگ</strong></div></div>';
+  return cards+'<div style="margin-top:10px">'+title+'</div>'+chart(r)+'<div class="line"><span>شاخص</span><span>ماه قبل</span><span>این ماه</span><span>تغییر</span></div>'+
    ['حجم (گیگ)','تعداد فروش','حساب جدید','تمدید و افزایش'].map((title,i)=>'<div class="line"><span>'+title+'</span><span>'+fmt(r.old[i])+'</span><b>'+fmt(r.new[i])+'</b>'+badge(r,i)+'</div>').join('')+
    (r.gaps.some(Boolean)?'<small>عملیات بدون حجم قابل تطبیق در شش ماه‌ اخیر: '+fmt(r.gaps.reduce((a,b)=>a+b,0))+'</small>':'');
  }
@@ -51,11 +58,11 @@ async function performanceCard(){
   ['بیشترین حجم فروش','بیشترین رشد','بیشترین افت'].forEach(t=>select.add(new Option(t)));
   const list=document.createElement('div');box.append(select,list);
   select.onchange=()=>{
-   const rank=r=>select.selectedIndex===0?r.new[0]:change(r)===null?-Infinity:change(r)*(select.selectedIndex===1?1:-1);
-   list.innerHTML='<div class="line"><span>مدیر</span><span>قبل (گیگ)</span><span>این ماه</span><span>تغییر</span></div>';
+   const rank=r=>select.selectedIndex===0?r.month_sales_gib:change(r)===null?-Infinity:change(r)*(select.selectedIndex===1?1:-1);
+   list.innerHTML='<div class="line"><span>مدیر</span><span>آخرین تسویه (گیگ)</span><span>فروش این ماه (گیگ)</span><span>تغییر</span></div>';
    for(const r of [...d.rows].sort((a,b)=>rank(b)-rank(a))){
     const item=document.createElement('details');
-    item.innerHTML='<summary class="line"><strong></strong><span>'+fmt(r.old[0])+'</span><b>'+fmt(r.new[0])+'</b>'+badge(r,0)+'</summary>';
+    item.innerHTML='<summary class="line"><strong></strong><span>'+(r.last_settlement_gib==null?'—':fmt(r.last_settlement_gib))+'</span><b>'+fmt(r.month_sales_gib)+'</b>'+badge(r,0)+'</summary>';
     item.querySelector('strong').textContent='▾ '+r.name;
     item.ontoggle=()=>{if(item.open&&item.children.length===1)item.insertAdjacentHTML('beforeend',details(r))};
     list.append(item);
