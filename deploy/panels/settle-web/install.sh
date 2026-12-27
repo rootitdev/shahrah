@@ -70,7 +70,7 @@ fi
 install -d -m 755 "$LIB" "$ETC" "$VAR"
 install -m 644 "$DIR/app.py" "$DIR/settle_ledger.py" "$DIR/pay_orders.py" "$DIR/shadow_sales.py" "$DIR/audit.html" "$DIR/settle_controls.py" "$DIR/limits.html" "$LIB/"
 install -m 644 "$DIR/device_access.py" "$DIR/owner_gate.py" "$DIR/customers.py" "$DIR/customers.html" "$DIR/pay_portal.html" "$LIB/"
-install -m 644 "$DIR/owner_mobile.py" "$LIB/"
+install -m 644 "$DIR/sales_performance.py" "$DIR/performance.html" "$DIR/owner_mobile.py" "$LIB/"
 install -d -m 755 "$LIB/owner_mobile"
 install -m 644 "$DIR/owner_mobile/"{auth.js,head.html,icon192.png,icon512.png,manifest.json,worker.js} "$LIB/owner_mobile/"
 install -d -m 755 "$LIB/static"

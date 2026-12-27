@@ -11,6 +11,7 @@ import customers
 import device_access
 import owner_mobile
 import shadow_sales
+import sales_performance
 import settle_controls as controls
 import hmac
 import json
@@ -2936,6 +2937,7 @@ def render_app_html(sess: dict) -> bytes:
     role = sess.get("role") or "ro"
     cls = "op" if role == "op" else "ro"
     html = owner_mobile.page(APP_HTML, _sign("install-manifest-v2")) if owner_mobile.owner(sess) else owner_mobile.reseller_page(APP_HTML)
+    html = html.replace("</head>", PERFORMANCE_UI + "</head>",1)
     if customer_access(sess):
         html = html.replace('<!--customer-shortcut-->',
             '<a href="customers" style="display:flex;align-items:center;justify-content:center;'
@@ -2986,6 +2988,7 @@ ERR
 </html>
 """
 
+PERFORMANCE_UI = Path(__file__).with_name("performance.html").read_text("utf8")
 APP_HTML = """<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
@@ -4494,6 +4497,8 @@ async function boot(){
     for(const key of ['shop','home','team','detail','plans','users','monthly']) $('nav-'+key).classList.toggle('active',active===key);
   }
   if (page === 'home') loadHome();
+  if ((!readOnly && page==='home') || document.body.classList.contains('overview'))
+    setTimeout(performanceCard,250);
   if (page === 'admin') loadAdmin();
   if (page === 'settings') loadSettings();
   if (page === 'monthly') loadMonthly();
@@ -5252,7 +5257,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._fail(str(e), 500)
             return
-        if path in ("/manager-102.apk","/mobile.webmanifest","/icon192.png","/icon512.png","/worker.js"):
+        if path in ("/manager-103.apk","/manager-102.apk","/mobile.webmanifest","/icon192.png","/icon512.png","/worker.js"):
             owner_mobile.get(self,path,sess,_sign("install-manifest-v2"))
             return
         if path in PAGES:
@@ -5274,6 +5279,9 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         is_op = sess["role"] == "op"
         try:
+            if path == "/api/performance":
+                self._ok(sales_performance.report(sys.modules[__name__],sess))
+                return
             if path in ("/customers", "/api/customers"):
                 if not customer_access(sess):
                     self._fail("دسترسی ندارید.", 403)

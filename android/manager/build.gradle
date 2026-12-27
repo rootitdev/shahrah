@@ -3,6 +3,6 @@ apply plugin: 'com.android.application'
 android {
  namespace 'ir.hoshmehr.shahrah.manager.pilot'
  compileSdk 36; buildToolsVersion '36.1.0'
- defaultConfig { minSdk 24; targetSdk 35; versionCode 3; versionName '1.0.2-pilot' }
+ defaultConfig { minSdk 24; targetSdk 35; versionCode 4; versionName '1.0.3' }
 }
 dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' }

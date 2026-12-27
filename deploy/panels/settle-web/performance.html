@@ -1,0 +1,68 @@
+<style>
+#side-menu button.mi.key-action{background:#123d3c;color:#8effda;border:1px solid #34796f;font:inherit;font-weight:bold;width:100%;margin-top:10px;cursor:pointer}
+#side-menu button.mi.key-action:hover{background:#195751}
+#performance{padding:15px;margin:12px 0;background:#101e31;color:#edf4ff;border:1px solid #29415e;border-radius:17px;font-size:13px;line-height:1.9;min-width:0}
+#performance h2{margin:0;font-size:16px}
+#performance small{display:block;color:#b1c4db;font-size:12px}
+#performance select{background:#182c45;color:white;padding:8px;font:inherit;border:1px solid #415975;border-radius:10px;margin:8px 0}
+#performance .line{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;align-items:center;text-align:center;gap:4px;padding:8px 0;border-bottom:1px solid #273952;font-variant-numeric:tabular-nums}
+#performance .line>*{min-width:0;overflow-wrap:anywhere}
+#performance .line>:first-child{text-align:right}
+#performance .bars{display:flex;align-items:end;gap:4px;margin:14px auto;max-width:540px}
+#performance .bars>div{flex:1;min-width:0;text-align:center;font-size:11px;overflow-wrap:anywhere}
+#performance svg{display:block;width:100%;height:90px}
+#performance summary{cursor:pointer;overflow-wrap:anywhere}
+</style>
+<script>
+async function performanceCard(){
+ const owner=document.body.classList.contains('op');
+ const anchor=owner?document.getElementById('admins'):document.getElementById('metrics');
+ if(!anchor||!anchor.getClientRects().length)return;
+ const box=document.createElement('section');box.id='performance';
+ anchor.insertAdjacentElement(owner?'beforebegin':'afterend',box);
+ const fmt=n=>n.toLocaleString('fa-IR',{maximumFractionDigits:1});
+ try{
+ const res=await fetch('api/performance',{cache:'no-store'});
+ if(!res.ok)throw Error();
+ const d=await res.json();
+ const change=(r,i=0)=>!r.ready||!r.old[i]?null:100*(r.new[i]-r.old[i])/r.old[i];
+ function badge(r,i){
+  const n=change(r,i);
+  if(n===null)return '<span>—</span>';
+  return '<b style="color:'+(n<0?'#ffa499':n>0?'#60e7c2':'#bbcde3')+'">'+(n<0?'▼ ':n>0?'▲ ':'')+fmt(Math.abs(n))+'٪</b>';
+ }
+ function chart(r){
+  const peak=Math.max(1,...r.bars);
+  return '<div class="bars">'+d.labels.map((label,i)=>{
+   const v=r.bars[i],h=84*v/peak;
+   return '<div>'+(!v&&d.partial[i]?'—':fmt(v))+'<svg viewBox="0 0 42 90" aria-hidden="true"><rect x="7" width="28" rx="5" y="'+(88-h)+'" height="'+h+'" fill="'+(i===5?'#53e1be':'#77abed')+'"/></svg>'+label+(d.partial[i]||r.gaps[i]?' *':'')+'</div>';
+  }).join('')+'</div>';
+ }
+ function details(r){
+  const growth=change(r);
+  const title=!r.ready?'سابقهٔ کامل برای مقایسه نداریم':growth===null?'فروش ماه قبل در این بازه صفر بوده':growth===0?'حجم فروش تغییری نکرده':badge(r,0)+(growth>0?' رشد حجم فروش':' افت حجم فروش');
+  return '<div style="margin-top:10px">'+title+'</div>'+chart(r)+'<div class="line"><span>شاخص</span><span>ماه قبل</span><span>این ماه</span><span>تغییر</span></div>'+
+   ['حجم (گیگ)','تعداد فروش','حساب جدید','تمدید و افزایش'].map((title,i)=>'<div class="line"><span>'+title+'</span><span>'+fmt(r.old[i])+'</span><b>'+fmt(r.new[i])+'</b>'+badge(r,i)+'</div>').join('')+
+   (r.gaps.some(Boolean)?'<small>عملیات بدون حجم قابل تطبیق در شش ماه‌ اخیر: '+fmt(r.gaps.reduce((a,b)=>a+b,0))+'</small>':'');
+ }
+ box.innerHTML='<h2>'+(owner?'عملکرد فروش مدیران · مستقیم':'عملکرد فروش من')+'</h2><small>مقایسه تا روز '+fmt(d.days)+' هر ماه در ساعت یکسان به وقت تهران</small>';
+ if(owner){
+  const select=document.createElement('select');select.setAttribute('aria-label','مرتب‌سازی مدیران');
+  ['بیشترین حجم فروش','بیشترین رشد','بیشترین افت'].forEach(t=>select.add(new Option(t)));
+  const list=document.createElement('div');box.append(select,list);
+  select.onchange=()=>{
+   const rank=r=>select.selectedIndex===0?r.new[0]:change(r)===null?-Infinity:change(r)*(select.selectedIndex===1?1:-1);
+   list.innerHTML='<div class="line"><span>مدیر</span><span>قبل (گیگ)</span><span>این ماه</span><span>تغییر</span></div>';
+   for(const r of [...d.rows].sort((a,b)=>rank(b)-rank(a))){
+    const item=document.createElement('details');
+    item.innerHTML='<summary class="line"><strong></strong><span>'+fmt(r.old[0])+'</span><b>'+fmt(r.new[0])+'</b>'+badge(r,0)+'</summary>';
+    item.querySelector('strong').textContent='▾ '+r.name;
+    item.ontoggle=()=>{if(item.open&&item.children.length===1)item.insertAdjacentHTML('beforeend',details(r))};
+    list.append(item);
+   }
+  };select.onchange();
+ }else if(d.rows.length)box.insertAdjacentHTML('beforeend',details(d.rows[0]));
+ box.insertAdjacentHTML('beforeend','<small>نمودار شش‌ماهه به گیگابایت · ستون آخر تا امروز · * سابقه ناقص</small><small>فروش ناخالص ثبت‌شده در خرید آنلاین و مدیریت کاربران، پیش از بخشودگی. نامحدود فقط در تعداد است. فروش دستی و تسویه لحاظ نمی‌شوند.</small><small>در صورت نقص سابقه یا صفر بودن مبنای مقایسه، درصد نمایش داده نمی‌شود.</small>');
+ }catch{box.textContent='گزارش عملکرد فعلاً در دسترس نیست.'}
+}
+</script>

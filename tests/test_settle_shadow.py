@@ -441,3 +441,23 @@ def test_mobile_passkeys_bind_role_user_and_verification(shop, monkeypatch):
     assert response.pop()[0]==403
     assert "mobileKey(true" in m.reseller_page(shop.APP_HTML)
     assert "shareOwner(" not in m.reseller_page(shop.APP_HTML)
+
+def test_performance_window_and_privacy(shop):
+    perf = shop.sales_performance
+    now = time.time()
+    starts = perf.starts(now)
+    prev, current = starts[-2][0], starts[-1][0]
+    assert len(starts)==6 and starts==sorted(starts)
+    db=shop.db()
+    db.execute("CREATE TABLE IF NOT EXISTS customer_actions(aid,username,action,stamp,status)")
+    db.execute("INSERT INTO customer_actions(aid,username,action,stamp,status) VALUES(1,'test','add',?,'done')",(prev-1,))
+    db.execute("UPDATE pay_order SET status='paid',paid_ts=?",(prev-1,))
+    for stamp,gib in [(prev+60,10),(prev+86401,99),(current+60,11)]:
+        db.execute("""INSERT INTO pay_order(admin_id,user_id,username,gib,days,price_toman,
+          pay_amount,status,ts,expires_ts,paid_ts) VALUES(1,1,'test',?,30,40000,40059,'paid',?,?,?)""",
+          (gib,stamp,stamp+60,stamp))
+    r=perf.calculate(db,{1:'test'},current+86400)['rows'][1]
+    assert r['ready'] and r['old'][0]==10 and r['new'][0]==11
+    assert r['bars'][-2]==109
+    assert not perf.report(shop,dict(role='ro',admin_id=22))['rows']
+    db.close()
