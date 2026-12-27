@@ -1,5 +1,7 @@
 """Installable settlement UI. PasarGuard verifies all passkeys."""
 import http.client
+import base64
+import hmac
 import json
 import urllib.parse
 from pathlib import Path
@@ -12,9 +14,20 @@ def owner(session):
     return bool(session and session["role"] == "op" and session.get("admin_id") == 1)
 
 
-def paired(handler, app):
-    marker = "settle_mobile=" + app._sign("owner-mobile-v1")
-    return marker in handler.headers.get("Cookie", "").split("; ")
+def marker(app, row):
+    aid = row["id"]
+    signature = app._sign(f"mobile-v2:{aid}:{row['created_at']}:{row['username']}")
+    return f"settle_key_{aid}={signature}"
+
+
+def paired(handler, app, row=None):
+    cookies = handler.headers.get("Cookie", "").split("; ")
+    legacy = "settle_mobile=" + app._sign("owner-mobile-v1")
+    if row is None:
+        return legacy in cookies or any(c.startswith("settle_key_") for c in cookies)
+    expected = marker(app, row)
+    return (row["id"] == 1 and legacy in cookies) or any(
+        hmac.compare_digest(c.encode(), expected.encode()) for c in cookies)
 
 
 def login(html):
@@ -24,7 +37,9 @@ def login(html):
     const keyButton=document.getElementById('loginKey');
     if(window.PublicKeyCredential?.parseRequestOptionsFromJSON && localStorage.getItem('settle-key-ready')){
       keyButton.hidden=false;
-      keyButton.onclick=()=>ownerKey(false).catch(e=>alert(e.message));
+      const user=document.querySelector('input[name=user]');
+      if(!user.value)user.value=localStorage.getItem('settle-key-name')||'';
+      keyButton.onclick=()=>mobileKey(false,undefined,user.value.trim()).catch(e=>alert(e.message));
     }
     </script>""")
 
@@ -36,7 +51,7 @@ def page(html, manifest_id):
 
 def reseller_page(html):
     head = (ROOT/"head.html").read_text("utf8")
-    head = head.replace("?v=MANIFEST_ID","").replace("/*AUTH*/","")
+    head = head.replace("?v=MANIFEST_ID","").replace("/*AUTH*/",(ROOT/"auth.js").read_text("utf8"))
     head = head.split("/*OWNER_TOOLS*/")[0] + "});\n</script>"
     return html.replace("</head>", head.replace("/*RESELLER*/false", "true") + "</head>")
 
@@ -95,32 +110,55 @@ def post(handler, app, path, session):
                         "/mobile/login/options","/mobile/login/verify"):
             raise ValueError
         register = "/register/" in path
-        if register and not owner(session):
+        if register:
+            if not session or not (owner(session) or session["role"] == "ro" and session["admin_id"] > 1):
+                raise ValueError
+            aid = session["admin_id"]
+            if not data.get("password") or not app.login_allowed(f"key-register:{aid}"):
+                raise ValueError
+        else:
+            if session or not paired(handler, app) or not app.login_allowed(handler._client_ip()):
+                raise ValueError
+            requested = str(data.get("username") or "").strip()
+            aid = app.panel_admin_by_name(requested)["id"] if requested else 1
+        row = app.panel_query("SELECT id,username,created_at FROM admins WHERE id=? AND status='active'", [aid])[0]
+        if not register and not paired(handler, app, row):
             raise ValueError
-        if not register and (not paired(handler, app) or session or not app.login_allowed(handler._client_ip())):
-            raise ValueError
-        name = app.panel_query("SELECT username FROM admins WHERE id=1 AND status='active'")[0]["username"]
+        name = row["username"]
         token = None
         if register:
             token = panel("/token",dict(username=name,password=data["password"]),form=True)["access_token"]
-            if panel("",token=token)["id"] != 1:
+            if panel("",token=token)["id"] != aid:
                 raise ValueError
         payload = {"name":"Shahrah mobile"} if register else {"username":name}
         if path.endswith("/verify"):
             payload["credential"] = data["credential"]
+            if not register:
+                raw = data["credential"]["response"]["authenticatorData"]
+                signed = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+                if len(signed) < 37 or signed[32] & 5 != 5:
+                    raise ValueError
         result = panel("/passkey/"+path.split("/mobile/")[1],payload,token)
+        cookie = marker(app,row) + "; Secure; HttpOnly; SameSite=Strict; Path=/settle/; Max-Age=15552000"
         if path.endswith("/options"):
             if register:
-                result["authenticatorSelection"]["userVerification"]="required"
+                result.setdefault("authenticatorSelection", {})["userVerification"]="required"
                 result["authenticatorSelection"]["authenticatorAttachment"]="platform"
+                if result.get("excludeCredentials"):
+                    return handler._send(200,json.dumps(result).encode(),"application/json",
+                                         [("Set-Cookie",cookie)])
             else:
                 result["userVerification"]="required"
             return handler._ok(result)
         if register:
-            return handler._ok({"ok":True})
-        if panel("",token=result["access_token"])["id"] != 1:
+            return handler._send(200,json.dumps({"ok":True,"username":name}).encode(),"application/json",
+                                 [("Set-Cookie",cookie)])
+        if (panel("",token=result["access_token"])["id"] != aid or
+                not app.panel_query("SELECT id FROM admins WHERE id=? AND status='active' AND created_at=?",
+                                    [aid,row["created_at"]])):
             raise ValueError
+        role, ttl = ("op",app.OPERATOR_TTL) if aid == 1 else ("ro",app.RESELLER_TTL)
         handler._send(200,b'{"ok":true}',"application/json",
-                      [handler._set_cookie_header(app.make_session("op",1))])
+                      [handler._set_cookie_header(app.make_session(role,aid),max_age=ttl)])
     except Exception:
         handler._fail("تأیید کلید ورود انجام نشد. ورود با رمز را امتحان کنید.",403)

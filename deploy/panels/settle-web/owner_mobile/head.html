@@ -137,6 +137,15 @@ window.addEventListener('DOMContentLoaded',()=>{
   };
   el('side-menu').prepend(cards);
  }
+ if(window.PublicKeyCredential?.parseCreationOptionsFromJSON){
+  add(el('side-menu'),'فعال‌سازی ورود با قفل گوشی',()=>{
+   originalMenu(false);
+   if(history.state?.mobileMenu)history.replaceState(null,'');
+   open('ثبت کلید ورود');
+   const field=document.createElement('input');field.type='password';field.placeholder='رمز فعلی حساب شما';field.autocomplete='current-password';box.append(field);
+   add(box,'تأیید و ثبت',async()=>{try{await mobileKey(true,field.value);dialog.close();alert('کلید ورود ثبت شد.')}finally{field.value=''}});
+  }).className='mi';
+ }
  /*OWNER_TOOLS*/
  const months=el('monthly-box');
  function foldSales(){
@@ -149,15 +158,6 @@ window.addEventListener('DOMContentLoaded',()=>{
   }
  }
  if(months){new MutationObserver(foldSales).observe(months,{childList:true});foldSales()}
- if(window.PublicKeyCredential?.parseCreationOptionsFromJSON){
-  add(el('side-menu'),'فعال‌سازی ورود با قفل گوشی',()=>{
-   originalMenu(false);
-   if(history.state?.mobileMenu)history.replaceState(null,'');
-   open('ثبت کلید ورود');
-   const field=document.createElement('input');field.type='password';field.placeholder='رمز مالک پاسارگارد';field.autocomplete='current-password';box.append(field);
-   add(box,'تأیید و ثبت',async()=>{try{await ownerKey(true,field.value);dialog.close();alert('کلید ورود ثبت شد.')}finally{field.value=''}});
-  }).className='mi';
- }
  window.shareOwner=async button=>{
   const username=button.dataset.name;
   open(username);

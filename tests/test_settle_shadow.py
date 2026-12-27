@@ -396,3 +396,48 @@ def test_reuse_without_removal_scan_expires_waiver(shop):
     with pytest.raises(ValueError):
         shop.scan_snapshot(db,1,[user])
     db.close()
+
+def test_mobile_passkeys_bind_role_user_and_verification(shop, monkeypatch):
+    from types import SimpleNamespace
+    import base64
+
+    m = shop.owner_mobile
+    row = dict(id=12, username="seller", created_at="2026-01-01")
+    response = []
+    data = {"username":"seller","password":"fixture","admin_id":1}
+    h = SimpleNamespace(headers={"Origin":m.ORIGIN,"X-Owner-Mobile":"1"},
+                        _client_ip=lambda:"test", _read_json=lambda:data,
+                        _send=lambda *a:response.append(a),
+                        _fail=lambda msg,code:response.append((code,)),
+                        _set_cookie_header=lambda token,max_age:token)
+    monkeypatch.setattr(shop,"_sign",lambda text:text)
+    monkeypatch.setattr(shop,"panel_admin_by_name",lambda name:row)
+    monkeypatch.setattr(shop,"panel_query",lambda sql,args:[row] if args[0]==12 else [])
+    monkeypatch.setattr(shop,"make_session",lambda role,aid:(role,aid))
+    verified = [12]
+    def panel(path,*args,**kwargs):
+        if path=="/token":
+            assert args[0]["username"]=="seller"
+        return {"id":verified[0],"access_token":"mock"}
+    monkeypatch.setattr(m,"panel",panel)
+    register="/mobile/register/verify"
+    login="/mobile/login/verify"
+    data["credential"]={"response":{}}
+    m.post(h,shop,register,None)
+    assert response.pop()[0]==403
+    m.post(h,shop,register,dict(role="ro",admin_id=12))
+    h.headers["Cookie"]=response.pop()[3][0][1].split(";")[0]
+    for flags,identity,status in [(1,12,403),(5,1,403),(5,12,200)]:
+        verified[0]=identity
+        raw=bytes(32)+bytes([flags])+bytes(4)
+        data["credential"]["response"]["authenticatorData"]=base64.urlsafe_b64encode(raw).decode()
+        m.post(h,shop,login,None)
+        result=response.pop()
+        assert result[0]==status
+        if status==200:
+            assert result[3]==[("ro",12)]
+    row["created_at"]="2026-02-01"
+    m.post(h,shop,login,None)
+    assert response.pop()[0]==403
+    assert "mobileKey(true" in m.reseller_page(shop.APP_HTML)
+    assert "shareOwner(" not in m.reseller_page(shop.APP_HTML)
