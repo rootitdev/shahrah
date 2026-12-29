@@ -2078,6 +2078,8 @@ def public_signup_catalog(admin_id: int | None = None) -> dict:
                 "days": int(p.get("days") or 0),
                 "price_toman": int(p.get("price_toman") or 0),
                 "price_h": fmt_toman(int(p.get("price_toman") or 0)),
+                "hours": int(p.get("hours") or 0),
+                "stars": int(p.get("stars") or 0),
                 "user_count": max(1, int(p.get("user_count") or 1)),
                 "users_h": f"{max(1, int(p.get('user_count') or 1))} کاربره",
                 "volume_h": (
@@ -3445,6 +3447,28 @@ body.ro:not(.plans) #page-shop .plan-panel,
   #waives-box td::before { content: attr(data-label); display: block; color: #a0b2c9; font-size: 12px; margin-block-end: 2px; }
   #waives-box td:last-child { border-bottom: 0; }
 }
+@media(max-width:850px){
+.plan-panel,#shop-plans{min-width:0;max-width:100%}
+#shop-plans table,#shop-plans tbody{display:block;width:100%;min-width:0}
+#shop-plans thead{display:none}
+#shop-plans tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;margin:10px 0;border:1px solid #29415b;border-radius:14px;background:#0d192a}
+#shop-plans tr td{display:block;min-width:0;text-align:start;padding:0;white-space:normal!important;overflow-wrap:anywhere;border:0;font-size:13px;background:transparent}
+#shop-plans td:first-child,#shop-plans td:last-child{grid-column:1/-1}
+#shop-plans td:first-child{font-weight:bold;font-size:15px}
+#shop-plans td::before{display:block;font-size:11px;color:#99b2ce;margin-bottom:3px}
+#shop-plans td:nth-child(2)::before{content:'حجم (گیگ)'}
+#shop-plans td:nth-child(3)::before{content:'روز / ساعت'}
+#shop-plans td:nth-child(4)::before{content:'تعداد دستگاه'}
+#shop-plans td:nth-child(5)::before{content:'قیمت (تومان)'}
+#shop-plans td:nth-child(6)::before{content:'وضعیت'}
+#shop-plans td:nth-child(7)::before{content:'حجم منصفانه'}
+#shop-plans td:nth-child(8)::before{content:'فروش ویژه'}
+#shop-plans td:last-child{display:flex;gap:6px}
+#shop-plans button{flex:1;min-width:0;padding:6px 2px;font-size:13px;min-height:42px}
+#shop-plans .shop-edit{color:#56e2cc;background:#123737}
+#shop-plans input:not([type=checkbox]),#shop-plans textarea{min-width:0!important;width:100%!important;box-sizing:border-box;padding:7px;margin:2px 0;font-size:16px}
+#shop-plans input.pe-days,#shop-plans input.pe-hours{width:46%!important}
+}
 </style>
 </head>
 <body>
@@ -3478,6 +3502,7 @@ body.ro:not(.plans) #page-shop .plan-panel,
   <a class="mi ro-only" id="nav-users" href="./?view=users">لیست کاربران</a>
   <a class="mi" id="nav-monthly" href="monthly">فروش ماهانه</a>
   <a class="mi ro-only" id="nav-plans" href="shop?view=plans">پلن‌های فروش</a>
+  <a class="mi" href="bots">ربات فروش</a>
   <a class="mi" id="nav-shop" href="shop">فروش به مشتری</a>
   <a class="mi op-only" id="nav-costs" href="costs">هزینه و سود</a>
   <a class="mi" id="nav-waives" href="waives">حذف بدون هزینه</a>
@@ -3764,6 +3789,7 @@ body.ro:not(.plans) #page-shop .plan-panel,
       <label class="hint">روز<input id="shop-days" type="number" min="0" step="1" value="0"></label>
       <label class="hint">ساعت<input id="shop-hours" type="number" min="0" step="1" value="0"></label>
       <label class="hint">تعداد کاربر<input id="shop-users" type="number" min="1" max="1000" step="1" value="1"></label>
+      <label class="hint">⭐ استار تلگرام (۰ = غیرفعال)<input id="shop-stars" min="0" max="10000" type="number" placeholder="0"></label>
       <label class="hint">قیمت تومان<input id="shop-price" type="number" min="1000" step="1000"></label>
       <label class="hint shop-plan-desc">توضیحات (اختیاری)<textarea id="shop-desc" rows="2" placeholder="مثلاً: مناسب استفاده روزمره"></textarea></label>
       <div class="shop-plan-opts">
@@ -4505,7 +4531,7 @@ async function boot(){
     for(const key of ['shop','home','team','detail','plans','users','monthly']) $('nav-'+key).classList.toggle('active',active===key);
   }
   if (page === 'home') loadHome();
-  if ((!readOnly && page==='home') || document.body.classList.contains('overview'))
+  if ((!readOnly && page==='costs') || document.body.classList.contains('own-finance'))
     setTimeout(performanceCard,250);
   if (page === 'admin') loadAdmin();
   if (page === 'settings') loadSettings();
@@ -4574,7 +4600,7 @@ async function loadShop(){
         <td class="num">${esc(p.volume_h || p.gib)}</td>
         <td class="num">${esc(planDuration(p))}</td>
         <td class="num">${esc(p.users_h || ((p.user_count||1)+' کاربره'))}</td>
-        <td class="num">${esc(p.price_h)}</td>
+        <td class="num">${esc(p.price_h)}${p.stars?'<br>⭐ '+Number(p.stars):''}</td>
         <td>${p.active?'فعال':'خاموش'}</td>
         <td><label style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" class="shop-fair" data-id="${p.id}" ${p.fair_use?'checked':''}> نمایش</label></td>
         <td><label style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" class="shop-promo" data-id="${p.id}" ${p.promo?'checked':''}> ویژه</label></td>
@@ -4603,7 +4629,7 @@ async function loadShop(){
           <td><input class="pe-gib" type="number" min="0" step="0.1" value="${Number(p.gib)}" style="width:80px" title="0 = نامحدود"></td>
           <td><input class="pe-days" type="number" min="0" value="${p.days}" style="width:55px" title="روز"> <input class="pe-hours" type="number" min="0" value="${p.hours||0}" style="width:55px" title="ساعت"></td>
           <td><input class="pe-users" type="number" min="1" value="${p.user_count||1}" style="width:60px"></td>
-          <td><input class="pe-price" type="number" min="1000" step="1000" value="${p.price_toman}" style="width:110px"></td>
+          <td><input class="pe-price" type="number" min="1000" step="1000" value="${p.price_toman}" style="width:110px"><label style="display:block">⭐ <input class="pe-stars" type="number" min="0" max="10000" style="width:80px" value="${p.stars||0}"></label></td>
           <td><label><input type="checkbox" class="pe-active" ${p.active?'checked':''}> فعال</label></td>
           <td><label><input type="checkbox" class="pe-fair" ${p.fair_use?'checked':''}> نمایش</label></td>
           <td><label><input type="checkbox" class="pe-promo" ${p.promo?'checked':''}> ویژه</label></td>
@@ -4615,7 +4641,7 @@ async function loadShop(){
             await api('api/shop', {action:'update_plan', admin_id: shopAdminId, id: Number(p.id),
               title: q('.pe-title').value, gib: Number(q('.pe-gib').value||0), days: Number(q('.pe-days').value||0),
               hours: Number(q('.pe-hours').value||0),
-              user_count: Number(q('.pe-users').value||1), price_toman: Number(q('.pe-price').value||0),
+              user_count: Number(q('.pe-users').value||1), stars:Number(q('.pe-stars').value), price_toman: Number(q('.pe-price').value||0),
               active: q('.pe-active').checked, fair_use: q('.pe-fair').checked, promo: q('.pe-promo').checked, description: q('.pe-desc').value});
             flash('پلن ویرایش شد.', 'ok'); loadShop();
           } catch (e) { flash(e.message, 'err'); }
@@ -4795,14 +4821,14 @@ if ($('shop-plan-add')) $('shop-plan-add').onclick = async () => {
       days: Number($('shop-days').value||0),
       hours: Number(($('shop-hours') && $('shop-hours').value) || 0),
       user_count: Number(($('shop-users') && $('shop-users').value) || 1),
-      price_toman: Number($('shop-price').value||0),
+      stars:Number($('shop-stars').value), price_toman: Number($('shop-price').value||0),
       description: ($('shop-desc') && $('shop-desc').value) || '',
       promo: !!( $('shop-promo') && $('shop-promo').checked ),
     });
     flash('پلن اضافه شد.', 'ok');
     $('shop-title').value=''; $('shop-gib').value=''; $('shop-days').value='0';
     if ($('shop-hours')) $('shop-hours').value='0';
-    $('shop-price').value='';
+    $('shop-price').value=''; $('shop-stars').value='';
     if ($('shop-desc')) $('shop-desc').value='';
     if ($('shop-users')) $('shop-users').value='1';
     if ($('shop-unlim')) { $('shop-unlim').checked=false; $('shop-gib').disabled=false; }
@@ -5287,6 +5313,13 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         is_op = sess["role"] == "op"
         try:
+            if path == "/bots":
+                self._send(200,Path(__file__).with_name("bots.html").read_bytes(),"text/html; charset=utf-8")
+                return
+            if path == "/api/bots":
+                import stores
+                self._ok(stores.handle(sys.modules[__name__],sess,{}))
+                return
             if path == "/api/performance":
                 self._ok(sales_performance.report(sys.modules[__name__],sess))
                 return
@@ -5651,6 +5684,15 @@ class Handler(BaseHTTPRequestHandler):
         is_op = sess["role"] == "op"
         data = self._read_json()
         try:
+            if path == "/api/bots":
+                if self.headers.get("X-Store-Action")!="1":
+                    self._fail("درخواست نامعتبر",403)
+                    return
+                import stores
+                try:self._ok(stores.handle(sys.modules[__name__],sess,data))
+                except stores.Invalid as e:self._fail(str(e),400)
+                except Exception:self._fail("عملیات کامل نشد. وضعیت را تازه کنید.",500)
+                return
             if path == "/api/customers":
                 if not customer_access(sess) or self.headers.get("X-Customer-Action") != "1":
                     self._fail("دسترسی ندارید.", 403)
@@ -5733,6 +5775,7 @@ class Handler(BaseHTTPRequestHandler):
                     if action == "add_plan":
                         pay.add_plan(
                             conn,
+                            stars=data.get("stars",0),
                             admin_id=aid,
                             title=str(data.get("title") or ""),
                             gib=float(data.get("gib") or 0),
@@ -5749,6 +5792,7 @@ class Handler(BaseHTTPRequestHandler):
                         pay.update_plan(
                             conn,
                             as_int(data.get("id") or data.get("plan_id")),
+                            stars=data.get("stars"),
                             admin_id=None if is_op else aid,
                             title=None if data.get("title") is None else str(data.get("title") or ""),
                             gib=None if data.get("gib") in (None, "") else float(data.get("gib")),

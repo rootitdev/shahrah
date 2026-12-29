@@ -639,10 +639,83 @@ $('sub-modal').addEventListener('click', (e) => {
   if (e.target === $('sub-modal')) closeSubModal();
 });
 const shopToken = location.pathname.startsWith('/pay/r/') ? location.pathname.split('/')[3] : '';
-if (shopToken) setMode('signup');
+const pilot12=/^12-[a-f0-9]{32}$/.test(shopToken) && location.hash==='#radin';
+if (pilot12) { $('box-login').hidden=true; $('box-signup').hidden=false; state.mode='signup'; }
+else if (shopToken) setMode('signup');
 const q = new URLSearchParams(location.search);
 if (q.get('u')){ $('uname').value = q.get('u'); }
 api('api/brand').then(applyPublicBrand).catch(() => {});
 </script>
+<script>
+if (pilot12) {
+  document.body.classList.add('radin');
+  document.title='فروشگاه رادین';
+  $('tab-login').parentElement.hidden=true;
+  const panel=$('box-signup');
+  panel.innerHTML=`
+    <header><span>✦</span><div><small>فروشگاه اختصاصی</small><h1 id="brand12">رادین</h1></div>
+    <a target="_blank" rel="noopener noreferrer" href="https://t.me/testbotshahrahadmin12bot">راهنمای ربات ↖</a></header>
+    <h2>انتخاب بسته</h2>
+    <div id="options12">در حال دریافت بسته‌ها…</div>
+    <p id="notice12" role="status"></p>
+    <form hidden id="details12">
+    <h2>مشخصات حساب جدید</h2>
+    <label for="su-mobile">شماره موبایل</label><input id="su-mobile" inputmode="numeric" dir="ltr" maxlength="11" autocomplete="tel" placeholder="09•• ••• ••••" required>
+    <label for="su-name">نام انگلیسی · ۳ تا ۲۰ حرف</label><input id="su-name" dir="ltr" placeholder="radin" maxlength="20" autocapitalize="off" required>
+    <button class="btn" id="next12">ادامه و دریافت مبلغ دقیق</button></form>` ;
+  let selected=null;
+  const list=$('options12'), notice=$('notice12'), form=$('details12');
+  $('su-mobile').oninput=e=>e.target.value=e.target.value.replace(/[۰-۹٠-٩]/g,x=>x.charCodeAt(0)&15).replace(/\D/g,'');
+  $('su-name').oninput=e=>e.target.value=e.target.value.toLowerCase();
+  async function render12(){
+    try{
+      const data=await api('api/catalog?shop='+encodeURIComponent(shopToken));
+      if(data.admin_id!==12) throw Error();
+      state.catalog=data;
+      $('brand12').textContent=data.business_name||'رادین';
+      list.replaceChildren();
+      const ready=data.has_card && data.card_name.trim() && data.plans.length;
+      for(const p of data.plans){
+        const el=document.createElement('button');
+        el.type='button';
+        el.disabled=!ready;
+        el.innerHTML=`<span><b>${esc(p.title)}</b><small>${esc(p.volume_h)} · ${esc(durPlan(p))} · ${esc(p.users_h)}</small></span><strong>${(p.price_toman*10).toLocaleString('fa-IR')} ریال</strong>`;
+        el.onclick=()=>{
+          selected=p.id;
+          for(const node of list.children)node.setAttribute('aria-pressed',String(node===el));
+          form.hidden=false;
+        };
+        list.append(el);
+      }
+      notice.textContent=ready?'مبلغ دقیق و نام صاحب کارت را در مرحله بعد بررسی کنید.':data.plans.length?'فروش موقتاً بسته است. فعلاً مبلغی واریز نکنید.':'هنوز بسته‌ای برای فروش موجود نیست.';
+      if(ready && data.plans.length===1)list.firstChild.click();
+    }catch{notice.textContent='ارتباط با فروشگاه برقرار نشد. دوباره تلاش کنید.';list.replaceChildren();}
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(!selected || $('next12').disabled)return;
+    $('next12').disabled=true;
+    try{await signupBuy(selected);}finally{$('next12').disabled=false;}
+  };
+  render12();
+}
+</script>
+<style>
+.radin{background:radial-gradient(ellipse at top right,#133c43,transparent 380px),#09121e}
+.radin .wrap{max-width:510px;padding:20px 12px}
+.radin #step-search{padding:16px;border-radius:22px;background:#0f1d2c;border-color:#263e51}
+.radin header,.radin #options12 button{display:flex;align-items:center;gap:12px}
+.radin header{padding-bottom:18px;border-bottom:1px solid #25394c}
+.radin header span{font-size:26px;background:#184545;color:#6bf2ce;padding:5px 12px;border-radius:14px}
+.radin h1{font-size:18px;margin:0;overflow-wrap:anywhere}
+.radin h2{font-size:15px;margin:20px 0 12px}
+.radin header a{margin-inline-start:auto;color:#6bf2ce;font-size:12px;text-decoration:none;white-space:nowrap}
+.radin small,.radin #notice12{display:block;color:#a6bbce;font-size:12px;line-height:1.9}
+.radin #options12 button{width:100%;margin-bottom:8px;justify-content:space-between;text-align:right;font:inherit;font-size:14px;color:inherit;padding:14px;background:#0a1623;border:1px solid #31465b;border-radius:14px;cursor:pointer;flex-wrap:wrap;overflow-wrap:anywhere}
+.radin #options12 [aria-pressed=true]{border-color:#54deb8;background:#103431}
+.radin strong{color:#69eaca}
+.radin .btn{background:#5ce5bf;color:#062823;font-weight:bold}
+.radin input{font-size:16px}
+</style>
 </body>
 </html>

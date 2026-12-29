@@ -19,10 +19,10 @@
 <script>
 async function performanceCard(){
  const owner=document.body.classList.contains('op');
- const anchor=owner?document.getElementById('admins'):document.getElementById('metrics');
+ const anchor=owner?document.getElementById('page-costs'):document.getElementById('finance-links');
  if(!anchor||!anchor.getClientRects().length)return;
  const box=document.createElement('section');box.id='performance';
- anchor.insertAdjacentElement(owner?'beforebegin':'afterend',box);
+ anchor.insertAdjacentElement(owner?'afterbegin':'afterend',box);
  const fmt=n=>n.toLocaleString('fa-IR',{maximumFractionDigits:1});
  try{
  const res=await fetch('api/performance',{cache:'no-store'});

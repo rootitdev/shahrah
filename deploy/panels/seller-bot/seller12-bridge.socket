@@ -1,0 +1,6 @@
+[Socket]
+ListenStream=/run/seller12.sock
+SocketMode=0600
+SocketUser=shsale12
+[Install]
+WantedBy=sockets.target

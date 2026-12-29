@@ -1,0 +1,18 @@
+[Unit]
+After=network-online.target
+[Service]
+User=shfleet
+StateDirectory=shahrah-fleet
+LoadCredential=key:/etc/shahrah-stores/key
+ExecStart=/usr/bin/python3 -IB /opt/shahrah-fleet/fleet.py
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/settle-web /var/lib/pasarguard
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+MemoryMax=280M
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

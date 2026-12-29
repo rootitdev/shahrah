@@ -1,0 +1,12 @@
+[Unit]
+Description=Store 12 private settlement adapter
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/shahrah-seller12/bridge.py /etc/shahrah-seller12 /var/lib/settle-web/seller12.db
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/settle-web
+PrivateTmp=yes
+UMask=0077
+MemoryMax=128M
+CPUQuota=15%
+Restart=on-failure

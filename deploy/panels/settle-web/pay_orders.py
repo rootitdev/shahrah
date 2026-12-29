@@ -120,6 +120,8 @@ def ensure_tables(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE pay_plan ADD COLUMN user_count INTEGER NOT NULL DEFAULT 1"
         )
+    if "stars" not in pcols:
+        conn.execute("ALTER TABLE pay_plan ADD COLUMN stars INTEGER NOT NULL DEFAULT 0")
     if "description" not in pcols:
         conn.execute(
             "ALTER TABLE pay_plan ADD COLUMN description TEXT NOT NULL DEFAULT ''"
@@ -406,7 +408,7 @@ def list_plans(
     conn: sqlite3.Connection, admin_id: int, *, active_only: bool = False
 ) -> list[dict]:
     sql = (
-        "SELECT id, admin_id, title, gib, days, hours, price_toman, user_count, active, fair_use, promo, description, created_ts "
+        "SELECT id, admin_id, title, gib, days, hours, price_toman, user_count, active, fair_use, promo, description, created_ts, stars "
         "FROM pay_plan WHERE admin_id=?"
     )
     args: list = [admin_id]
@@ -424,6 +426,12 @@ def list_plans(
     return out
 
 
+def star_price(n):
+    if type(n) is not int or not 0 <= n <= 10000:
+        raise ValueError("قیمت استار باید عدد صحیح بین صفر و ۱۰٬۰۰۰ باشد.")
+    return n
+
+
 def add_plan(
     conn: sqlite3.Connection,
     *,
@@ -436,6 +444,7 @@ def add_plan(
     description: str = "",
     promo: bool = False,
     hours: int = 0,
+    stars: int = 0,
 ) -> dict:
     gib = float(gib)
     days_v, hours_v = _coerce_duration(days, hours)
@@ -454,8 +463,8 @@ def add_plan(
     else:
         title = (title or "").strip()[:80] or f"{gib:g} گیگ / {dur}"
     conn.execute(
-        "INSERT INTO pay_plan(admin_id, title, gib, days, hours, price_toman, user_count, active, created_ts, description, promo) "
-        "VALUES (?,?,?,?,?,?,?,1,?,?,?)",
+        "INSERT INTO pay_plan(admin_id, title, gib, days, hours, price_toman, user_count, active, created_ts, description, promo, stars) "
+        "VALUES (?,?,?,?,?,?,?,1,?,?,?,?)",
         (
             int(admin_id),
             title,
@@ -466,7 +475,7 @@ def add_plan(
             users,
             time.time(),
             (description or "").strip()[:2000],
-            1 if promo else 0,
+            1 if promo else 0, star_price(stars),
         ),
     )
     rid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -487,6 +496,7 @@ def update_plan(
     active: bool | None = None,
     fair_use: bool | None = None,
     promo: bool | None = None,
+    stars: int | None = None,
     description: str | None = None,
 ) -> dict:
     row = conn.execute("SELECT * FROM pay_plan WHERE id=?", (plan_id,)).fetchone()
@@ -497,7 +507,7 @@ def update_plan(
     title_v = str(row["title"] if title is None else (title or "").strip()[:80])
     gib_v = float(row["gib"] if gib is None else gib)
     days_v = int(row["days"] if days is None else days)
-    hours_v = int(row.get("hours") or 0 if hours is None else hours)
+    hours_v = int(row["hours"] or 0 if hours is None else hours)
     days_v, hours_v = _coerce_duration(days_v, hours_v)
     price_v = int(row["price_toman"] if price_toman is None else price_toman)
     users_v = max(
@@ -517,8 +527,8 @@ def update_plan(
     if gib_v == 0 and owner != UNLIMITED_ADMIN_ID:
         raise ValueError("فقط ادمین اصلی می‌تواند پلن نامحدود داشته باشد.")
     conn.execute(
-        "UPDATE pay_plan SET title=?, gib=?, days=?, hours=?, price_toman=?, user_count=?, active=?, fair_use=?, promo=?, description=? WHERE id=?",
-        (title_v, gib_v, days_v, hours_v, price_v, users_v, active_v, fair_v, promo_v, desc_v, plan_id),
+        "UPDATE pay_plan SET title=?, gib=?, days=?, hours=?, price_toman=?, user_count=?, active=?, fair_use=?, promo=?, description=?, stars=? WHERE id=?",
+        (title_v, gib_v, days_v, hours_v, price_v, users_v, active_v, fair_v, promo_v, desc_v, row["stars"] if stars is None else star_price(stars), plan_id),
     )
     return dict(conn.execute("SELECT * FROM pay_plan WHERE id=?", (plan_id,)).fetchone())
 

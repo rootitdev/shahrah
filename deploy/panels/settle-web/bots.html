@@ -1,0 +1,70 @@
+<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ربات فروش</title>
+<style>
+*{box-sizing:border-box}body{background:#091120;color:#ecf4ff;font:15px/1.9 Tahoma,sans-serif;margin:0 auto;padding:16px;max-width:980px;color-scheme:dark}header,summary,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}a,b{color:#56dfcb}summary{cursor:pointer}h1{font-size:21px}details{background:#111f32;padding:15px;border:1px solid #263d57;border-radius:17px;margin:12px 0;overflow-wrap:anywhere}button,input{font:inherit;border:1px solid #35516c;border-radius:11px;padding:8px 13px;background:#1a304a;color:#fff;min-height:44px}button{cursor:pointer}button:disabled{opacity:.55}.primary{background:#57dfc6;color:#082524}.stop{color:#ffb1ab}input{width:100%;margin:7px 0;direction:ltr;background:#0a1525}small,p{color:#b4c8df}.line,section{border-top:1px solid #284057;padding:12px 0;margin-top:8px}#msg{color:#ffd291;position:sticky;top:0;background:#091120}form{max-width:500px}bdi{direction:ltr}
+</style>
+<header><a href="./">بازگشت</a><h1>ربات فروش</h1><button onclick="load()">بررسی وضعیت</button></header>
+<div id="msg" role="status"></div><main></main>
+<script>
+const main=document.querySelector('main'),msg=document.querySelector('#msg')
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const num=x=>Number(x||0).toLocaleString('fa-IR')
+const labels={waiting:'منتظر واریز',review:'بررسی دستی',receipt:'رسید دریافت شد',checkout:'پرداخت در جریان',paid:'پرداخت شد',expired:'منقضی',cancelled:'لغو شد',rejected:'رد شد',card:'کارت',wallet:'کیف پول',stars:'استار'}
+async function load(data,notice=''){
+
+ msg.textContent='در حال بررسی…'
+ try{
+ const r=await fetch('api/bots',{cache:'no-store',method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-Store-Action':'1'},body:JSON.stringify(data)})
+ if(r.status===401){location.href='./';return}
+ const d=await r.json()
+ if(!r.ok)throw Error(d.error||'درخواست ناموفق بود')
+ document.querySelector('h1').textContent=d.owner?'مدیریت ربات‌ها':'ربات فروش من'
+ main.replaceChildren()
+ for(const s of d.items){
+ const card=document.createElement('details')
+ card.open=!d.owner||data?.id===s.id
+ card.innerHTML='<summary><strong>'+esc(s.name)+' · '+num(s.id)+'</strong><b>'+(!s.allowed?'غیرفعال':s.online?'✓ اتصال موفق به تلگرام':s.bot?'در انتظار پاسخ تلگرام':'آماده اتصال')+'</b></summary>'
+ if(s.bot)card.innerHTML+='<p><bdi>@'+esc(s.bot)+'</bdi></p><div class="line"><span>باز '+num(s.pending)+'</span><span>فروش '+num(s.sales)+'</span><b>'+num(s.total)+' تومان</b></div><small>جمع قیمت تومانی تمام سفارش‌های موفق، شامل استار و کیف پول</small>'
+ if(d.owner){
+ card.innerHTML+='<div class="line"><button class="toggle '+(s.allowed?'stop':'primary')+'">'+(s.allowed?'توقف و بستن مجوز':'صدور مجوز فعالیت')+'</button>'+(s.bot?'<button class="detail">جزئیات</button>':'')+'</div>'
+ }else if(!s.allowed)card.innerHTML+='<p>دسترسی ربات هنوز فعال نشده است.</p>'
+ else{
+ card.innerHTML+='<a href="shop">کارت و فروشگاه</a> · <a href="shop?view=plans">قیمت و پلن‌ها</a>'
+ if(s.id!==12)card.innerHTML+='<form><label><span class="line">توکن ربات فروش<a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer"><bdi>@BotFather</bdi></a></span><input type="password" autocomplete="off" name="token"></label><label><span class="line">شناسه عددی حساب خودتان<a href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer"><bdi>@userinfobot</bdi></a></span><input inputmode="numeric" name="manager"></label><button type="button" class="connect">دریافت کد در تلگرام</button><small style="display:block">قبل از دریافت کد، با حساب مدیر در ربات جدید /start بفرستید.</small><section><label>کد تأیید مدیریت<input name="code" autocomplete="off"></label><button class="primary">اتصال ربات</button></section></form>'
+ }
+ if(s.orders)card.innerHTML+='<section>۳۰ سفارش اخیر</section>'+s.orders.map(([id,n,m,st,v])=>'<div class="line"><bdi>#'+id+' '+esc(n)+'</bdi><small>'+esc(labels[m])+' · '+esc(labels[st])+'</small>'+num(v)+' تومان</div>').join('')+'<section>۵۰ کیف پول اخیر</section>'+s.wallets.map(([id,v])=>'<div class="line"><bdi>'+id+'</bdi>'+num(v)+' تومان</div>').join('')
+ const find=q=>card.querySelector(q)
+ if(find('.toggle'))find('.toggle').onclick=()=>{if(confirm((s.allowed?'توقف ربات، حتی برای سفارش‌های باز':'فعال‌سازی دسترسی')+' برای '+s.name+'؟'))load({action:'access',id:s.id,on:!s.allowed})}
+ if(find('.detail'))find('.detail').onclick=()=>load({action:'detail',id:s.id})
+ const form=find('form')
+ if(form){
+ if(s.manager){form.elements.manager.value=s.manager;form.elements.manager.readOnly=true}
+
+ find('.connect').onclick=()=>{const token=form.elements.token.value;form.elements.token.value='';load({action:'connect',token,manager:form.elements.manager.value},'کد به تلگرام مدیر ارسال شد.')}
+ form.onsubmit=e=>{e.preventDefault();load({action:'verify',code:form.elements.code.value},'ثبت شد. برای مشاهده نتیجه «بررسی وضعیت» را بزنید.')}
+ }
+ if(!d.owner&&s.allowed&&s.bot){
+ const extra=document.createElement('section')
+ extra.innerHTML='<strong>شارژ کیف پول</strong><input placeholder="شناسه عددی مشتری" inputmode="numeric"><input placeholder="مبلغ تومان" inputmode="numeric"><button>شارژ با تأیید</button>'
+ const [dest,amount]=extra.querySelectorAll('input')
+ const nonce=crypto.randomUUID()
+ extra.querySelector('button').onclick=()=>{if(/^\d+$/.test(dest.value)&&/^\d+$/.test(amount.value)&&confirm('شارژ '+num(amount.value)+' تومان برای '+dest.value+'؟'))load({action:'credit',nonce,dest:dest.value,amount:amount.value},'شارژ ثبت شد.')}
+ card.append(extra)
+ if(s.id!==12){
+ const methods=document.createElement('section')
+ methods.innerHTML='روش‌های پرداخت'+['card','wallet','stars'].map(m=>'<label class="line">'+labels[m]+'<input style="width:auto" type="checkbox" value="'+m+'" '+(s.methods.includes(m)?'checked':'')+'></label>').join('')+'<button>ذخیره روش‌ها</button>'
+ methods.querySelector('button').onclick=()=>load({action:'methods',methods:Array.from(methods.querySelectorAll(':checked'),x=>x.value)},'ذخیره شد.')
+ card.append(methods)
+ }
+ }
+ if(s.bot&&s.allowed){
+ const badge=card.querySelector('summary b')
+ badge.style.cssText='padding:4px 11px;border-radius:20px;font-size:13px;'+(s.online?'background:#103f36;color:#78f3cd':'background:#42331e;color:#ffd390')
+
+ }
+ main.append(card)
+ }
+ msg.textContent=notice
+ }catch(e){msg.textContent=e.message}
+}
+load()
+</script></html>

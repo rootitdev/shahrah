@@ -1,0 +1,24 @@
+[Unit]
+Description=Shahrah seller 12 pilot
+After=network-online.target
+[Service]
+User=shsale12
+Environment=SELLER_ID=12
+LoadCredential=botname:/etc/shahrah-seller12/botname
+StateDirectory=seller12
+LoadCredential=manager:/etc/shahrah-seller12/manager
+LoadCredential=token:/etc/shahrah-seller12/token
+LoadCredential=shop:/etc/shahrah-seller12/shop
+LoadCredential=support:/etc/shahrah-seller12/support
+ExecStart=/usr/bin/python3 -IB /opt/shahrah-seller12/bot.py
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/settle-web /var/lib/pasarguard /etc/settle-web
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryMax=70M
+CPUQuota=10%
+Restart=on-failure
+RestartSec=45
+[Install]
+WantedBy=multi-user.target

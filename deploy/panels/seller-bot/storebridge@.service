@@ -1,0 +1,8 @@
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/shahrah-fleet/bridge.py /etc/shahrah-stores/seller%i /var/lib/settle-web/seller%i.db
+ProtectSystem=strict
+ReadWritePaths=/var/lib/settle-web
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+MemoryMax=128M

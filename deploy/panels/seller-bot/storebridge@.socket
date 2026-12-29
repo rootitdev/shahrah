@@ -1,0 +1,6 @@
+[Socket]
+ListenStream=/run/seller%i.sock
+SocketUser=shfleet
+SocketMode=0600
+[Install]
+WantedBy=sockets.target

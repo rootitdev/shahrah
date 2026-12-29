@@ -2,6 +2,7 @@
 """Selected-client adult SNI watch. Stdlib only. Reads Xray access.log, never MITM."""
 from __future__ import annotations
 
+import subprocess
 import hashlib
 import hmac
 import json
@@ -1142,6 +1143,18 @@ button:disabled{opacity:.5;cursor:default}
 </aside>
 <div class="work">
 <div id="page-watch">
+<details style="margin:12px;padding:12px;background:#132037;border-radius:14px" id="storeWatch"><summary>وضعیت ربات‌های فروش</summary><div id="storeList"></div></details>
+<script>
+document.getElementById('storeWatch').ontoggle=async function(){
+ if(!this.open)return;
+ const box=document.getElementById('storeList');
+ try{
+ const r=await fetch('api/store-health',{cache:'no-store'});
+ const data=await r.json();box.replaceChildren();
+ for(const x of data.items){const p=document.createElement('p');p.textContent='مدیر '+x.id+' · '+x.status;box.append(p)}
+ }catch(e){box.textContent='دریافت وضعیت ناموفق بود'}
+}
+</script>
 <header>
   <div>
     <h1 id="heading">داشبورد</h1>
@@ -1605,6 +1618,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authed():
             self._send(*json_bytes({"error": "auth"}, 401))
+            return
+        if path == "/api/store-health":
+            active=subprocess.run(['systemctl','is-active','--quiet','seller12.service'],timeout=3).returncode==0
+            items=[dict(id=12,status='سرویس فعال' if active else 'متوقف')]
+            for file in Path('/etc/shahrah-stores').glob('seller*/store.json'):
+                config=json.loads(file.read_text())
+                aid=int(file.parent.name[6:])
+                beat=Path('/var/lib/shahrah-fleet')/f'{aid}.json'
+                status='متوقف'
+                if config.get('allowed'):
+                    status='منتظر ثبت ربات' if not config.get('bot') else 'آنلاین' if beat.exists() and time.time()-beat.stat().st_mtime<75 else 'بدون پاسخ'
+                items.append(dict(id=aid,status=status))
+            self._send(*json_bytes({'items':items},200))
             return
         if path == "/api/watchlist":
             self._api_watchlist()

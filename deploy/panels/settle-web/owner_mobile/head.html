@@ -137,7 +137,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   };
   el('side-menu').prepend(cards);
  }
- if(window.PublicKeyCredential?.parseCreationOptionsFromJSON){
+ if(matchMedia("(pointer:coarse) and (hover:none)").matches && window.PublicKeyCredential?.parseCreationOptionsFromJSON){
   add(el('side-menu'),'فعال‌سازی ورود با قفل گوشی',()=>{
    originalMenu(false);
    if(history.state?.mobileMenu)history.replaceState(null,'');
