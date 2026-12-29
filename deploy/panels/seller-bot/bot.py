@@ -22,6 +22,13 @@ def button(label, action, style=None):
         item['style'] = style
     return item
 
+def apps():
+    file=Path('/var/lib/shahrah-downloads/catalog.json')
+    return json.loads(file.read_text()) if file.exists() else []
+
+def channel(link):
+    return re.fullmatch(r'https://t[.]me/c/([0-9]{5,15})/([0-9]{1,10})',link)
+
 def screen(catalog, action, support):
     if catalog['admin_id'] != OWNER:
         raise ValueError('seller mismatch')
@@ -42,7 +49,25 @@ def screen(catalog, action, support):
         body = escape(ui.state('intro') or 'خوش آمدی! چطور می‌تونم کمکت کنم؟')
         rows = [[button('خرید اشتراک','new','success'),button('تمدید اشتراک','extend','primary')],
                 [button('سرویس‌های من','mine'),button('👛 کیف پول','wallet','success')],
-                [back],[button('درخواست نمایندگی','agency','primary'),help_btn]]
+                [back],[button('دانلود نرم‌افزارها','downloads','primary')],[button('درخواست نمایندگی','agency','primary'),help_btn]]
+    elif action=='downloads':
+        body=('<b>دانلود نرم‌افزارها</b>\n\nسیستم‌عامل خود را انتخاب کنید.\n'
+              'در گیت‌هاب از قسمت Assets فایل مناسب دستگاهتان را بگیرید. برای آیفون، اپ استور باز می‌شود.')
+        desktop='https://github.com/2dust/v2rayN/releases/latest'
+        rows=[[dict(text='اندروید · v2rayNG',url='https://github.com/2dust/v2rayNG/releases/latest')],
+              [dict(text='ویندوز · v2rayN',url=desktop)],
+              [dict(text='آیفون · V2Box',url='https://apps.apple.com/us/app/v2box-v2ray-client/id6446814690')],
+              [dict(text='لینوکس · v2rayN',url=desktop)],
+              [button('بازگشت به منوی اصلی','home','primary')]]
+        catalog_apps=apps()
+        if catalog_apps:
+            body='<b>دانلود نرم‌افزارها</b>\nسیستم‌عامل خود را انتخاب کنید.'
+            rows=[]
+            for idx,item in enumerate(catalog_apps):
+                label=f"{item['os']} · {item['title']} {item['version']}".strip()
+                if item['note']:body+='\n\n<b>'+escape(item['os'])+'</b> · '+escape(item['note'])
+                rows.append([button(label,'file:'+str(idx)) if channel(item['url']) else dict(text=label,url=item['url'])])
+            rows.append([button('بازگشت به منوی اصلی','home','primary')])
     elif re.fullmatch(r'(list|n):[0-9]{1,5}',action):
         kind,number=action.split(':')
         start=int(number) if kind=='list' else 0
@@ -106,6 +131,15 @@ def handle(update):
         try:telegram('answerCallbackQuery',callback_query_id=cb['id'])
         except Exception:pass
     action=cb.get('data','home') if cb else {'/plans':'list:0','/help':'help','/paysupport':'help'}.get(msg.get('text'),'home')
+    if cb and re.fullmatch('file:[0-3]',action):
+        try:
+            item=apps()[int(action[-1])]
+            post=channel(item['url'])
+            if not post:return
+            telegram('copyMessage',chat_id=chat['id'],from_chat_id=int('-100'+post[1]),message_id=int(post[2]))
+        except Exception:
+            telegram('sendMessage',chat_id=chat['id'],text='فایل در دسترس نیست. از پشتیبانی راهنمایی بگیرید.')
+        return
     if action in ('status','setup','guide','android','ios','win'):action='home'
     starting=not cb and (msg.get('text') or '').strip().split(' ',1)[0]=='/start'
     if starting:checkout.sessions.pop(chat['id'],None)
@@ -123,7 +157,7 @@ def handle(update):
         telegram('sendMessage',chat_id=chat['id'],text='نتیجه قطعی نیست. قبل از پرداخت دوباره، با پشتیبانی تماس بگیر.')
         return
     try:
-        catalog=globals().get('home_catalog') if action=='home' else None
+        catalog=globals().get('home_catalog') if action in ('home','downloads') else None
         if not catalog:catalog=catalogue(int(time.monotonic()/20))
         st=checkout.sessions.get(chat['id'],{})
         payload=screen(catalog,action,support)

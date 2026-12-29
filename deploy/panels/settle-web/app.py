@@ -3502,6 +3502,7 @@ body.ro:not(.plans) #page-shop .plan-panel,
   <a class="mi ro-only" id="nav-users" href="./?view=users">لیست کاربران</a>
   <a class="mi" id="nav-monthly" href="monthly">فروش ماهانه</a>
   <a class="mi ro-only" id="nav-plans" href="shop?view=plans">پلن‌های فروش</a>
+  <a class="mi" href="manager">مدیریت دستگاه و اعلان‌ها</a>
   <a class="mi" href="bots">ربات فروش</a>
   <a class="mi" id="nav-shop" href="shop">فروش به مشتری</a>
   <a class="mi op-only" id="nav-costs" href="costs">هزینه و سود</a>
@@ -5313,6 +5314,13 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         is_op = sess["role"] == "op"
         try:
+            if path == "/manager":
+                self._send(200,Path(__file__).with_name("manager.html").read_bytes(),"text/html; charset=utf-8")
+                return
+            if path == "/api/manager":
+                import manager
+                self._ok(manager.handle(sys.modules[__name__],sess,{}))
+                return
             if path == "/bots":
                 self._send(200,Path(__file__).with_name("bots.html").read_bytes(),"text/html; charset=utf-8")
                 return
@@ -5684,6 +5692,15 @@ class Handler(BaseHTTPRequestHandler):
         is_op = sess["role"] == "op"
         data = self._read_json()
         try:
+            if path == "/api/manager":
+                if self.headers.get("X-Manager-Action")!="1":
+                    self._fail("درخواست نامعتبر",403)
+                    return
+                import manager
+                try:self._ok(manager.handle(sys.modules[__name__],sess,data))
+                except ValueError as exc:self._fail(str(exc)[:120],400)
+                except Exception:self._fail("وضعیت را دوباره بررسی کنید.",500)
+                return
             if path == "/api/bots":
                 if self.headers.get("X-Store-Action")!="1":
                     self._fail("درخواست نامعتبر",403)

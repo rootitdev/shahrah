@@ -1,0 +1,107 @@
+<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><link rel="icon" href="/settle/icon192.png" type="image/png"><title>مرکز مدیریت شاهراه</title>
+<style>
+*{box-sizing:border-box}body{max-width:920px;margin:auto;background:#091322;color:#edf5ff;font:14px/1.95 Tahoma,sans-serif;padding:12px 12px 84px;color-scheme:dark}header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}a{color:#65dfce}h1{font-size:19px}section{border:1px solid #253e57;padding:15px;margin-top:12px;background:#102035;border-radius:17px}p,label{color:#b4cadf}h2{font-size:16px;margin:0}button,.cta,input{font:inherit;border:1px solid #34516a;border-radius:11px;padding:8px 12px;background:#1a334b;color:white;min-height:44px;cursor:pointer}.cta{background:#56ddc7;color:#092636;text-decoration:none;font-weight:bold;display:inline-block}button:disabled{opacity:.55}.red{color:#ffb5ab;background:#48252d}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}input:not([type=checkbox]){background:#091728;display:block;width:100%;margin:4px 0;cursor:text}input[type=checkbox]{min-height:0;width:18px;height:18px;vertical-align:middle;accent-color:#58daca}.item{padding:10px 0;border-top:1px solid #274058;margin-top:10px;overflow-wrap:anywhere}#notice{position:sticky;top:0;background:#0b1829;color:#ffd082;z-index:2}summary{cursor:pointer}b{color:#7debd8}nav{display:flex;gap:6px;flex-wrap:wrap}nav a{padding:6px 9px;background:#162d45;text-decoration:none;border-radius:8px}section:target{border-color:#65dfce}section{scroll-margin:45px}
+</style>
+<header><h1>مرکز مدیریت شاهراه</h1><a href="./">داشبورد</a></header>
+<div id="notice" role="status"></div>
+<nav hidden id="tabs"><a href="#policy">سیاست دستگاه</a><a href="#history">تخلفات</a><a href="#downloads">نرم‌افزارها</a></nav>
+<section><div class="row"><h2>اعلان‌های تلگرام</h2><b id="state"></b></div>
+<p>برای دریافت هشدارهای دستگاه، فروش و تسویه، از حساب شخصی خودتان وارد ربات شوید. لینک اتصال یک‌بارمصرف است و ۵ دقیقه اعتبار دارد. آن را برای دیگران نفرستید.</p>
+<div class="row"><button id="pair" class="cta">ساخت لینک اتصال</button><button onclick="load()">بررسی وضعیت</button><button hidden id="unlink">قطع اعلان‌ها</button></div><div id="invite"></div></section>
+<main hidden id="owner">
+<section><h2>اعلان‌های شخصی من</h2><p>این انتخاب فقط روی پیام‌های بعدی شما اثر دارد. تنظیمات مدیرها و تعلیق تغییری نمی‌کند.</p>
+<div id="topics" class="grid"></div><br><button class="cta" id="preferences">ذخیره اعلان‌ها</button> <button id="test">تست ارسال به خودم</button></section>
+<section><details><summary>مدیریت توکن ربات <b dir="ltr" id="botname"></b></summary>
+<p>توکن جدید همین ربات را از BotFather بگیرید. پس از تأیید تلگرام، فقط سرویس اعلان‌ها دوباره راه‌اندازی می‌شود. حساب‌های متصل حفظ می‌شوند.</p>
+<label>توکن جدید<input id="secret" dir="ltr" type="password" autocomplete="off" maxlength="116" spellcheck="false"></label>
+<button id="rotate">بررسی و ذخیره توکن</button></details></section>
+<section id="policy"><div class="row"><h2>تعلیق خودکار</h2><label><input id="enabled" type="checkbox"> فعال باشد</label></div>
+<p>فقط تلاش‌های ردشده با شناسه دستگاه در ۲۴ ساعت اخیر شمارش می‌شوند. ذخیره، شمارش جدیدی آغاز می‌کند. خاموش کردن، جلوی تعلیق‌های جدید را می‌گیرد. تعلیق‌های فعلی تا زمان مقرر باقی می‌مانند.</p>
+<div class="grid"><label>تعداد تخلف<input type="number" min="2" max="20" id="limit"></label><label>فاصله (دقیقه)<input type="number" min="5" max="1440" id="gap"></label><label>مدت تعلیق (ساعت)<input type="number" min="1" max="720" id="hours"></label></div>
+<h3>مدیرهای مشمول</h3><div id="admins" class="grid"></div><br><button class="cta" id="save">ذخیره سیاست</button></section>
+<section><h2>تعلیق‌های ثبت‌شده در شاهراه</h2><div id="holds"></div></section>
+<section id="history"><div class="row"><h2>تاریخچه دستگاه‌ها</h2><button onclick="load()">تازه‌سازی</button></div><small>۱۰۰ رویداد اخیر • زمان تهران</small><div id="events"></div></section>
+<section id="downloads"><h2>دانلود نرم‌افزارها</h2><p>لینک HTTPS ناشر یا لینک پست فایل در کانال خصوصی تلگرام را وارد کنید. برای ارسال فایل داخل گفتگو، هر ربات فروش باید به کانال دسترسی داشته باشد. تغییرات برای همه فروشگاه‌ها اعمال می‌شود.</p><div id="links"></div><button id="publish" class="cta">انتشار برای همه ربات‌ها</button></section>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const node=(tag,text='')=>{let n=document.createElement(tag);n.textContent=text;return n}
+const when=t=>new Date(t*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'})
+let busy=false, testTimer, nextTest=0
+try{nextTest=Number(sessionStorage.getItem('managerNextTest'))||0}catch{}
+function updateTest(linked){
+ clearTimeout(testTimer)
+ const b=$('test'),left=Math.ceil((nextTest-Date.now())/1000)
+ b.disabled=!linked||left>0
+ b.textContent=!linked?'ابتدا حساب را متصل کنید':left>0?'تست بعدی تا '+left.toLocaleString('fa-IR')+' ثانیه':'تست ارسال به خودم'
+ if(linked&&left>0)testTimer=setTimeout(()=>updateTest(true),1000)
+}
+async function load(data){
+ if(busy)return
+ busy=true
+ $('notice').textContent='در حال بررسی…'
+ try{
+ const r=await fetch('api/manager',{cache:'no-store',method:data?'POST':'GET',headers:{'X-Manager-Action':'1','Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(r.status===401){location.href='./';return}
+ const d=await r.json()
+ if(!r.ok)throw Error(d.error||'عملیات تکمیل نشد')
+ $('notice').textContent=data?.action==='test'?'پیام آزمایشی در صف ارسال قرار گرفت.':data?'ثبت شد.':''
+ $('state').textContent=d.linked?'متصل':'اتصال برقرار نشده'
+ $('unlink').hidden=!d.linked
+ $('pair').hidden=d.linked
+ $('invite').replaceChildren()
+ if(d.link){let a=node('a','ورود به ربات و زدن Start');a.href=d.link;a.target='_blank';a.rel='noopener noreferrer';$('invite').append(a)}
+ $('owner').hidden=!d.owner
+ $('tabs').style.display=d.owner?'flex':'none'
+ if(!d.owner)return
+ if(data?.action==='test'){
+   nextTest=Date.now()+60000
+   try{sessionStorage.setItem('managerNextTest',String(nextTest))}catch{}
+ }
+ updateTest(d.linked)
+ $('botname').textContent='@'+d.bot
+ $('topics').replaceChildren()
+ for(const [key,title] of Object.entries(d.topics||{})){
+   const l=node('label'),c=node('input')
+   c.type='checkbox';c.value=key;c.checked=d.selected.includes(key)
+   l.append(c,title);$('topics').append(l)
+ }
+ $('enabled').checked=d.policy.enabled
+ for(const k of ['limit','gap','hours'])$(k).value=d.policy[k]
+ $('admins').replaceChildren()
+ for(const [id,name,on] of d.admins){let l=node('label'),c=node('input');c.type='checkbox';c.value=id;c.checked=on;l.append(c,name);$('admins').append(l)}
+ $('links').replaceChildren()
+ for(const row of d.catalog){
+ const box=node('div');box.className='item'
+ box.append(node('b',row.os))
+ for(const [key,title] of Object.entries({title:'نام برنامه',version:'نسخه',url:'لینک دانلود',note:'راهنمای نصب'})){
+ const l=node('label',title),i=node('input');i.dir='auto';i.value=row[key];i.name=key;l.append(i);box.append(l)}
+ $('links').append(box)}
+ for(const k of ['holds','events']){
+ $(k).replaceChildren()
+ if(!d[k].length)$(k).append(node('p','موردی ثبت نشده است.'))
+ const seen=new Set()
+ for(const item of d[k]){
+ let box=node('div');box.className='item'
+ box.append(node('strong',item.name+' · مدیر '+item.aid),node('div',(item.kind||'پایان تعلیق')+' · '+when(item.stamp||item.until_ts)))
+ const act=(a,t)=>{let b=node('button',t);if(a==='hold')b.className='red';b.onclick=()=>{if(confirm(t+' برای '+item.name+'؟'))load({action:a,id:item.id})};box.append(b)}
+ if(k==='holds')act('release','رفع تعلیق')
+ else if(!seen.has(item.uid)&&item.kind==='رد دستگاه اضافه'&&Date.now()/1000-item.stamp<86400){act('hold','تعلیق موقت');act('ignore','نادیده گرفتن')}
+ seen.add(item.uid);$(k).append(box)
+ }}
+ }catch(e){$('notice').textContent=e.message}finally{busy=false}
+}
+$('test').onclick=()=>load({action:'test'})
+$('preferences').onclick=()=>load({action:'topics',topics:Array.from(document.querySelectorAll('#topics :checked'),c=>c.value)})
+$('rotate').onclick=()=>{
+ if(busy||!$('secret').value.trim()||!confirm('توکن همین ربات بررسی و ذخیره شود؟'))return
+ const token=$('secret').value.trim()
+ $('secret').value=''
+ load({action:'token',token})
+}
+$('pair').onclick=()=>load({action:'pair'})
+$('unlink').onclick=()=>load({action:'unlink'})
+$('save').onclick=()=>{if(!$('enabled').checked||confirm('تعلیق خودکار برای مدیرهای انتخاب‌شده فعال شود؟'))load({action:'policy',enabled:$('enabled').checked,scope:Array.from(document.querySelectorAll('#admins :checked'),n=>+n.value),limit:+$('limit').value,gap:+$('gap').value,hours:+$('hours').value})}
+$('publish').onclick=()=>{if(confirm('لینک‌های جدید منتشر شوند؟'))load({action:'catalog',rows:Array.from($('links').children,box=>Object.fromEntries(Array.from(box.querySelectorAll('input'),i=>[i.name,i.value])))})}
+load()
+</script></html>

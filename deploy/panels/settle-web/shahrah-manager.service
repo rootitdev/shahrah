@@ -1,0 +1,18 @@
+[Unit]
+Description=Shahrah manager notifications and device policies
+After=network-online.target settle-web.service
+[Service]
+WorkingDirectory=/usr/local/lib/settle-web
+ExecStart=/usr/bin/python3 -B /usr/local/lib/settle-web/manager_worker.py
+LoadCredential=token:/etc/settle-web/manager.token
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/settle-web
+PrivateTmp=yes
+MemoryMax=128M
+Nice=10
+[Install]
+WantedBy=multi-user.target
