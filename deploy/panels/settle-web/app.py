@@ -1944,8 +1944,80 @@ def _attach_subscription_url(pub: dict | None, username: str | None = None) -> d
     return pub
 
 
+PAY_RECEIPT_TTL = 86400
+_pay_hits = {}
+_pay_hits_lock = threading.Lock()
+
+
+def pay_request_allowed(ip, operation):
+    # Polling already requires a valid receipt and does not use this budget.
+    minute = int(time.monotonic() // 60)
+    with _pay_hits_lock:
+        if len(_pay_hits) >= 4096:
+            for key, (window, _) in list(_pay_hits.items()):
+                if window != minute:
+                    del _pay_hits[key]
+        key = (ip, operation)
+        if key not in _pay_hits and len(_pay_hits) >= 4096:
+            return False
+        window, count = _pay_hits.get(key, (minute, 0))
+        count = count + 1 if window == minute else 1
+        _pay_hits[key] = (minute, count)
+        return count <= (30 if operation == "lookup" else 12)
+
+
+def pay_receipt(order):
+    # Bind only immutable fields. Signup user_id changes during fulfillment.
+    if not _cfg.get("SESSION_SECRET"):
+        raise RuntimeError("payment signing unavailable")
+    return _sign("pay-browser-v1:" + json.dumps([
+        int(order["id"]), int(order["admin_id"]), str(order["username"]),
+        float(order["ts"]), bool(int(order.get("is_signup") or 0))
+    ]))
+
+
+def owns_pay_order(order, cookies):
+    if not order or time.time() > float(order["ts"]) + PAY_RECEIPT_TTL:
+        return False
+    name = f"__Secure-shpay-{order['id']}="
+    return any(hmac.compare_digest(part.strip()[len(name):].encode(), pay_receipt(order).encode())
+               for part in cookies.split(";") if part.strip().startswith(name))
+
+
+def pay_lookup_public(username, cookies):
+    info = lookup_pay_user(username)
+    result = {k: info[k] for k in ("username","plans","has_card")}
+    pending = info.get("pending")
+    if pending and owns_pay_order(pending, cookies):
+        result.update(pending=customer_order(pending), card_number=info["card_number"],
+                      card_name=info["card_name"])
+    return result
+
+
+def customer_order(pub):
+    return {k:v for k,v in pub.items() if k not in
+            ("detail","admin_id","mobile","display_name","receipt","subscription_url")}
+
+
+def pay_order_status(order, cookies):
+    if not owns_pay_order(order, cookies):
+        return None
+    pub = customer_order(_order_public(order))
+    if pub["status"] == "pending":
+        with closing(db()) as conn:
+            card = pay.get_seller_card(conn, int(order["admin_id"]))
+        pub.update(card_number=card.get("card_number") or "",card_name=card.get("card_name") or "")
+    # Paying for someone else's renewal is not evidence of subscription ownership.
+    if pub["status"] == "paid" and pub["is_signup"]:
+        rows = panel_query("SELECT id FROM users WHERE id=? AND admin_id=? AND username=?",
+                           [order["user_id"],order["admin_id"],order["username"]])
+        if rows:
+            _attach_subscription_url(pub, order["username"])
+    return pub
+
+
 @serialized
-def create_pay_order_for_user(username: str, plan_id: int) -> dict:
+def create_pay_order_for_user(username: str, plan_id: int, cookies: str = "") -> dict:
     info = lookup_pay_user(username)
     if not info["has_card"]:
         raise ValueError("فروشنده هنوز شماره کارت ثبت نکرده است. بعداً تلاش کنید.")
@@ -1963,6 +2035,10 @@ def create_pay_order_for_user(username: str, plan_id: int) -> dict:
             raise ValueError("پلن پیدا نشد.")
         shop = pay.get_seller_shop(conn, info["admin_id"])
         controls.guard(conn,info["admin_id"],full,DEFAULT_PRICE,PG_PATH)
+        conn.execute("BEGIN IMMEDIATE")
+        pending = pay.pending_for_username(conn, info["username"])
+        if pending and not owns_pay_order(pending, cookies):
+            raise ValueError("سفارش باز دارید. از مرورگر قبلی پیگیری کنید. اگر واریز کرده‌اید دوباره پرداخت نکنید.")
         order = pay.create_order(
             conn,
             admin_id=info["admin_id"],
@@ -1972,11 +2048,13 @@ def create_pay_order_for_user(username: str, plan_id: int) -> dict:
             suffix_digits=int(shop.get("pay_suffix_digits") or pay.PAY_SUFFIX_DIGITS),
         )
         card = pay.get_seller_card(conn, info["admin_id"])
+        receipt = pay_receipt(order)
         conn.commit()
     finally:
         conn.close()
     pub = _order_public(order)
     assert pub is not None
+    pub["receipt"] = receipt
     pub["card_number"] = card.get("card_number") or ""
     pub["card_name"] = card.get("card_name") or ""
     pub["username"] = info["username"]
@@ -2140,11 +2218,13 @@ def create_pay_signup_order(
         if target:
             conn.execute("INSERT INTO signup_seller VALUES(?,?,?,?)",
                          (order["id"], identity, target[1], target[2]))
+        receipt = pay_receipt(order)
         conn.commit()
     finally:
         conn.close()
     pub = _order_public(order)
     assert pub is not None
+    pub["receipt"] = receipt
     pub["card_number"] = card.get("card_number") or ""
     pub["card_name"] = card.get("card_name") or ""
     pub["plan_id"] = int(full["id"])
@@ -2152,8 +2232,6 @@ def create_pay_signup_order(
     pub["display_name"] = disp
     pub["mobile"] = mob
     pub["is_signup"] = True
-    if target:
-        pub["receipt"] = _sign(f"signup:{order['id']}:{username}")
     pub["user_count"] = max(1, int(full.get("user_count") or 1))
     return {
         "ok": True,
@@ -2940,6 +3018,73 @@ def customer_access(sess):
     born = _cfg.get("CUSTOMER_PILOT_CREATED")
     return bool(born and panel_query(
         "SELECT id FROM admins WHERE id=? AND created_at=? AND status='active'", [12, born]))
+
+
+def render_tool_page(sess, path):
+    """Use the authenticated menu on the standalone tools without loading dashboard JS."""
+    owner = sess["role"] == "op"
+    if owner:
+        items = [("./","مدیران"), ("limits","تسویه و اعتبار مدیران"), ("audit","دفتر موازی و مغایرت‌ها")]
+    else:
+        items = [("./","داشبورد"), ("./?view=finance","حسابداری")]
+        if children_of(sess["admin_id"]):
+            items.append(("./?view=team","زیرمجموعه‌ها"))
+        items.append(("customers" if customer_access(sess) else "./?view=users","لیست کاربران"))
+    items.append(("monthly","فروش ماهانه"))
+    if not owner:
+        items.append(("shop?view=plans","پلن‌های فروش"))
+    items.extend([("manager","مدیریت دستگاه و اعلان‌ها"), ("bots","ربات فروش"),
+                  ("shop","فروش به مشتری" if owner else "تنظیمات")])
+    if owner:
+        items.append(("costs","هزینه و سود"))
+    items.append(("waives","حذف بدون هزینه"))
+    if owner:
+        items.extend([("settings","تنظیمات"), ("docs","مستندات")])
+    links = []
+    for href, label in items:
+        active = ' aria-current="page"' if path == "/"+href else ""
+        links.append(f'<a href="{href}"{active}>{label}</a>')
+    menu = """<style>
+    #toolMenu{position:fixed;inset:0 0 0 auto;width:234px;overflow:auto;background:#0d182a;
+      padding:20px 12px;border-left:1px solid #253754;z-index:101;color:#edf4ff;font:14px/1.7 Tahoma,sans-serif}
+    #toolMenu a,#toolMenu button,#toolOpen{display:flex;align-items:center;min-height:44px;
+      padding:8px 12px;font:inherit;color:#dce8f8;border-radius:11px;text-decoration:none}
+    #toolMenu a:hover,#toolMenu a[aria-current]{background:#153b43;color:#68ead4}
+    #toolMenu strong{display:flex;align-items:center;justify-content:space-between;color:#62e8d1;padding:8px 12px 16px}
+    #toolOpen,#toolMenu button{border:1px solid #314763;background:#14253b;cursor:pointer}
+    #toolMenu form{border-top:1px solid #293e59;padding-top:12px;margin:12px 0}
+    #toolMenu form button{width:100%;justify-content:center}
+    #toolOpen,#toolMenu #toolClose,#toolShade{display:none}
+    @media(min-width:1101px){html{padding-right:234px}}
+    @media(max-width:1100px){
+      #toolMenu{display:none;max-width:85vw}
+      #toolOpen,#toolMenu #toolClose{display:flex;gap:9px;margin:0 0 10px}
+      #toolMenu[data-open]{display:block}
+      #toolMenu[data-open]+#toolShade{display:block;position:fixed;inset:0;background:#030916aa;z-index:100}
+    }
+    @media print{html{padding:0}#toolOpen,#toolMenu,#toolShade{display:none!important}}
+    </style>
+    <button id="toolOpen" aria-controls="toolMenu" aria-expanded="false">☰ منوی اصلی</button>
+    <aside id="toolMenu" aria-label="منوی اصلی"><strong>تسویه فروش<button id="toolClose" aria-label="بستن منو">×</button></strong>
+    """ + "".join(links) + """
+    <form method="post" action="logout"><button type="submit">خروج</button></form></aside>
+    <div id="toolShade"></div>
+    <script>
+    (()=>{
+      const bar=document.getElementById('toolMenu'),toggle=document.getElementById('toolOpen'),
+            close=document.getElementById('toolClose')
+      function set(open){
+        bar.toggleAttribute('data-open',open)
+        toggle.setAttribute('aria-expanded',String(open))
+        ;(open?close:toggle).focus({preventScroll:true})
+      }
+      toggle.onclick=()=>set(true)
+      close.onclick=document.getElementById('toolShade').onclick=()=>set(false)
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'&&bar.hasAttribute('data-open'))set(false)})
+    })()
+    </script>"""
+    html = Path(__file__).with_name(path[1:]+".html").read_text("utf8")
+    return html.replace("</style>", "</style>"+menu, 1).encode("utf8")
 
 
 def render_app_html(sess: dict) -> bytes:
@@ -5315,14 +5460,14 @@ class Handler(BaseHTTPRequestHandler):
         is_op = sess["role"] == "op"
         try:
             if path == "/manager":
-                self._send(200,Path(__file__).with_name("manager.html").read_bytes(),"text/html; charset=utf-8")
+                self._send(200,render_tool_page(sess,path),"text/html; charset=utf-8")
                 return
             if path == "/api/manager":
                 import manager
                 self._ok(manager.handle(sys.modules[__name__],sess,{}))
                 return
             if path == "/bots":
-                self._send(200,Path(__file__).with_name("bots.html").read_bytes(),"text/html; charset=utf-8")
+                self._send(200,render_tool_page(sess,path),"text/html; charset=utf-8")
                 return
             if path == "/api/bots":
                 import stores
@@ -5335,7 +5480,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not customer_access(sess):
                     self._fail("دسترسی ندارید.", 403)
                 elif path == "/customers":
-                    self._send(200, Path(__file__).with_name("customers.html").read_bytes(),
+                    self._send(200, render_tool_page(sess,path),
                                "text/html; charset=utf-8")
                 else:
                     self._ok(customers.dashboard(sys.modules[__name__], sess["admin_id"]))
@@ -5344,7 +5489,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_op:
                     self._fail("دسترسی ندارید.",403)
                 elif path == "/limits":
-                    self._send(200,Path(__file__).with_name("limits.html").read_bytes(),"text/html; charset=utf-8")
+                    self._send(200,render_tool_page(sess,path),"text/html; charset=utf-8")
                 else:
                     with closing(db()) as conn:
                         self._ok(controls.dashboard(conn,PG_PATH,DEFAULT_PRICE,q))
@@ -5353,7 +5498,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_op:
                     self._fail("دسترسی ندارید.", 403)
                 elif path == "/audit":
-                    self._send(200, Path(__file__).with_name("audit.html").read_bytes(),
+                    self._send(200, render_tool_page(sess,path),
                                "text/html; charset=utf-8")
                 elif not PG_PATH.is_file():
                     self._fail("منبع محلی برای تطبیق در دسترس نیست.", 503)
@@ -5547,46 +5692,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._ok(public_signup_catalog(resolve_shop(q.get("shop", [""])[0])))
                 return
             if path == "/pay/api/lookup":
-                uname = (q.get("username") or [""])[0].strip()
-                self._ok(lookup_pay_user(uname))
+                self._fail("صفحه را تازه کنید.",405)
                 return
             if path == "/pay/api/order":
                 oid = as_int((q.get("id") or ["0"])[0])
-                if oid < 1:
-                    self._fail("شناسه سفارش نامعتبر است.")
+                with closing(db()) as conn:
+                    order = pay.get_order(conn, oid) if 0 < oid < 2**63 else None
+                pub = pay_order_status(order, self.headers.get("Cookie", ""))
+                if pub is None:
+                    self._fail("برای پیگیری، از همان مرورگر ثبت سفارش استفاده کنید.",403)
                     return
-                conn = db()
-                try:
-                    order = pay.get_order(conn, oid)
-                finally:
-                    conn.close()
-                if not order:
-                    self._fail("سفارش پیدا نشد.", 404)
-                    return
-                if order.get("is_signup") and int(order["admin_id"]) != pay.PUBLIC_SIGNUP_ADMIN_ID:
-                    expected = _sign(f"signup:{oid}:{order['username']}")
-                    if not hmac.compare_digest(q.get("receipt", [""])[0].encode(), expected.encode()):
-                        self._fail("رسید سفارش نامعتبر است.", 403)
-                        return
-                pub = _order_public(order)
-                card = {}
-                conn = db()
-                try:
-                    card = pay.get_seller_card(conn, int(order["admin_id"]))
-                finally:
-                    conn.close()
-                if pub:
-                    pub["card_number"] = card.get("card_number") or ""
-                    pub["card_name"] = card.get("card_name") or ""
-                    pub["username"] = order.get("username") or ""
-                    _attach_subscription_url(pub, order.get("username"))
                 self._ok({"order": pub})
                 return
         except ValueError as e:
             self._fail(str(e), 400)
             return
         except Exception as e:  # noqa: BLE001
-            self._fail(str(e), 500)
+            self._fail("دریافت اطلاعات پرداخت ممکن نشد.", 500)
             return
         self._send(404, b"not found", "text/plain")
 
@@ -5622,34 +5744,46 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self._send(404, b"not found", "text/plain")
 
+    def _pay_created(self, result):
+        order = result["order"]
+        cookie = (f"__Secure-shpay-{order['id']}={order['receipt']}; "
+                  f"Path=/pay/api/; Max-Age={PAY_RECEIPT_TTL}; Secure; HttpOnly; SameSite=Strict")
+        result["order"] = customer_order(order)
+        self._send(*json_bytes(result), [("Set-Cookie",cookie)])
+
     def _pay_post(self, path: str) -> None:
         data = self._read_json()
+        if self.headers.get("Content-Type","").split(";")[0].strip().lower() != "application/json" or self.headers.get("Sec-Fetch-Site") == "cross-site":
+            self._fail("درخواست نامعتبر است.",403)
+            return
+        ip = self.client_address[0]
+        if ip in ("127.0.0.1","::1"):
+            ip = self.headers.get("X-Forwarded-For","").split(",")[-1].strip() or self._client_ip()
+        if not pay_request_allowed(ip, "lookup" if path == "/pay/api/lookup" else "create"):
+            self._fail("تعداد درخواست‌ها زیاد است. یک دقیقه دیگر تلاش کنید.",429)
+            return
+        cookies = self.headers.get("Cookie","")
         try:
+            if path == "/pay/api/lookup":
+                self._ok(pay_lookup_public(str(data.get("username") or ""),cookies))
+                return
             if path == "/pay/api/order":
-                self._ok(
-                    create_pay_order_for_user(
-                        str(data.get("username") or ""),
-                        as_int(data.get("plan_id")),
-                    )
-                )
+                self._pay_created(create_pay_order_for_user(
+                    str(data.get("username") or ""),as_int(data.get("plan_id")),cookies))
                 return
             if path == "/pay/api/signup":
                 if "admin_id" in data:
                     raise ValueError("از لینک اختصاصی فروشنده استفاده کنید.")
-                self._ok(
-                    create_pay_signup_order(
-                        mobile=str(data.get("mobile") or ""),
-                        name=str(data.get("name") or data.get("display_name") or ""),
-                        plan_id=as_int(data.get("plan_id")),
-                        admin_id=resolve_shop(data.get("shop", "")),
-                    )
-                )
+                self._pay_created(create_pay_signup_order(
+                    mobile=str(data.get("mobile") or ""),
+                    name=str(data.get("name") or data.get("display_name") or ""),
+                    plan_id=as_int(data.get("plan_id")),admin_id=resolve_shop(data.get("shop", ""))))
                 return
-        except Exception as e:  # noqa: BLE001
-            if isinstance(e, ValueError):
-                self._fail(str(e), 400)
-                return
-            self._fail(str(e), 500)
+        except ValueError as e:
+            self._fail(str(e),400)
+            return
+        except Exception:
+            self._fail("وضعیت سفارش را از پشتیبانی پیگیری کنید. دوباره پرداخت نکنید.",500)
             return
         self._send(404, b"not found", "text/plain")
 

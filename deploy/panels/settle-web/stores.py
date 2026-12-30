@@ -150,7 +150,22 @@ def customer_directory(app):
                 user=live.get(key)
                 if user and user['admin_id']==aid:
                     result.append(dict(user=user['username'],seller=user['seller'],aid=aid,
-                                       chat=str(chat),handle=names.get(chat) or ''))
+                                       chat=str(chat),handle=names.get(chat) or '',state='linked',stamp=0))
+            cols={r[1] for r in conn.execute('pragma table_info(claims)')}
+            if not cols:continue
+            fields="decision,handle" if 'handle' in cols else "'pending',NULL"
+            for key,chat,deadline,state,handle in conn.execute(
+                    "SELECT identity,chat,until_ts,"+fields+" FROM claims"):
+                if state=='approved':continue  # Display verified accounts from live links only.
+                store_id,_,requested,_=json.loads(key)
+                if store_id!=aid:continue
+                if state=='pending':
+                    if deadline<=time.time():state='expired'
+                    elif key not in live:state='closed'
+                result.append(dict(user=requested,seller=live[key]['seller'] if key in live else 'اشتراک قبلی',
+                    aid=aid,chat=str(chat),handle=handle if handle is not None else names.get(chat,''),
+                    state=state,stamp=int(deadline-1800)))
+    result.sort(key=lambda r:(r['state']!='pending',-r['stamp']))
     return dict(customers=result)
 
 def handle(app,sess,x):

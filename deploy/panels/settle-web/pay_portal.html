@@ -102,19 +102,19 @@ color-scheme:dark;
 <body>
 <div class="wrap">
   <div class="flash" id="flash"></div>
+  <button id="resume-pay" type="button" class="ghost" hidden>پیگیری آخرین سفارش این صفحه</button>
 
   <div class="card" id="step-search">
     <div style="display:flex;gap:8px;margin-bottom:12px">
-      <button class="ghost" id="tab-login" type="button" style="margin:0;flex:1;border-color:var(--acc)">ورود</button>
+      <button class="ghost" id="tab-login" type="button" style="margin:0;flex:1;border-color:var(--acc)">تمدید اشتراک</button>
       <button class="ghost" id="tab-signup" type="button" style="margin:0;flex:1">خرید اکانت جدید</button>
     </div>
     <div id="box-login">
-      <h2 style="margin:0 0 8px;font-size:16px;font-weight:500">ورود</h2>
+      <h2 style="margin:0 0 8px;font-size:16px;font-weight:500">تمدید اشتراک</h2>
       <label>نام کاربری</label>
       <input id="uname" autocomplete="username" placeholder="نام کاربری">
-      <label>رمز عبور</label>
-      <input id="upass" type="password" autocomplete="current-password" placeholder="رمز عبور">
-      <button class="btn" id="btn-search" type="button">ورود</button>
+      <p class="mut">نام کاربری اشتراک را دقیق وارد کنید. پس از تمدید، همان لینک قبلی را استفاده کنید.</p>
+      <button class="btn" id="btn-search" type="button">مشاهده بسته‌ها</button>
     </div>
     <div id="box-signup" hidden>
       <p class="signup-plans-hint" id="seller-info" hidden></p>
@@ -355,6 +355,7 @@ async function api(path, body){
   return data;
 }
 function show(step){
+  $('resume-pay').hidden = step !== 'search' || !lastOrder();
   $('step-search').hidden = step !== 'search';
   $('step-user').hidden = step !== 'user' && step !== 'pay';
   $('step-pay').hidden = step !== 'pay';
@@ -366,8 +367,8 @@ function renderUser(u){
   state.user = u;
   applyWelcome(u);
   $('u-name').textContent = u.username;
-  $('u-meta').textContent = 'وضعیت حساب: ' + (u.status||'—');
-  $('u-stats').innerHTML = 'سقف: <b>'+esc(u.limit_h)+'</b> | مصرف: <b>'+esc(u.used_h)+'</b>';
+  $('u-meta').textContent = 'تمدید اشتراک';
+  $('u-stats').textContent = 'قبل از پرداخت نام کاربری را بررسی کنید. لینک اشتراک تغییر نمی‌کند.';
   const box = $('plans');
   if (!u.plans || !u.plans.length){
     box.innerHTML = '<div class="mut">بسته‌ای تعریف نشده است.</div>';
@@ -387,6 +388,7 @@ function renderUser(u){
 }
 function showPay(order, user){
   state.order = order;
+  try { sessionStorage.setItem(orderKey,String(order.id)); } catch {}
   const cardRaw = (user && user.card_number) ? user.card_number : (order.card_number || '');
   state.order._card_digits = digitsOnly(cardRaw);
   $('pay-amt').textContent = order.pay_rial_h || (Number(tomanToRial(order.pay_amount)).toLocaleString('en-US') + ' ریال');
@@ -541,10 +543,9 @@ async function search(){
   flash('');
   const uname = $('uname').value.trim();
   if (!uname){ flash('نام کاربری را وارد کنید.','err'); return; }
-  if (!$('upass').value){ flash('رمز عبور را وارد کنید.','err'); return; }
   $('btn-search').disabled = true;
   try {
-    const d = await api('api/lookup?username=' + encodeURIComponent(uname));
+    const d = await api('api/lookup', {username:uname});
     renderUser(d);
   } catch(e){ flash(e.message,'err'); }
   finally { $('btn-search').disabled = false; }
@@ -567,16 +568,19 @@ async function refreshOrder(opts){
   const quiet = !!(opts && opts.quiet);
   try {
     const current = state.order;
-    const d = await api('api/order?id=' + current.id + '&receipt=' + encodeURIComponent(current.receipt || ''));
+    const d = await api('api/order?id=' + current.id);
     if (state.order !== current) return;
     const o = d.order;
-    o.receipt = current.receipt;
     if (o.status === 'paid'){
       if (state.timer){ clearInterval(state.timer); state.timer=null; }
       if (state.poll){ clearInterval(state.poll); state.poll=null; }
       $('pay-wait').hidden = true;
       $('pay-timer').innerHTML = '<span class="ok">تأیید شد</span>';
       state.order = o;
+      $('step-pay').hidden = true;
+      $('u-meta').textContent = 'پرداخت تأیید شد';
+      $('u-stats').textContent = o.is_signup ? 'اشتراک شما ساخته شد.' : 'اشتراک شما تمدید شد. از همان لینک قبلی استفاده کنید.';
+      if (!o.is_signup){ flash('تمدید با موفقیت انجام شد.','ok'); return; }
       const key = String(o.id || '') + ':' + String(o.subscription_url || '');
       if (state.subShownFor !== key){
         state.subShownFor = key;
@@ -584,7 +588,16 @@ async function refreshOrder(opts){
       }
       return;
     }
+    if (o.status === 'processing'){
+      $('step-pay').hidden=true;
+      flash('پرداخت در حال بررسی است. دوباره واریز نکنید.','ok');
+      if(!state.poll) state.poll=setInterval(()=>refreshOrder({quiet:true}),8000);
+      return;
+    }
     if (o.status !== 'pending'){
+      clearInterval(state.timer);clearInterval(state.poll);
+      $('step-pay').hidden=true;
+      flash('سفارش فعال نیست. اگر مبلغ کسر شده با پشتیبانی تماس بگیرید.','err');
       $('pay-wait').hidden = true;
       if (!quiet) flash('سفارش فعال نیست.','err');
       return;
@@ -599,20 +612,22 @@ $('tab-signup').onclick = () => setMode('signup');
 $('su-name').addEventListener('input', onSignupFieldChange);
 $('su-mobile').addEventListener('input', onSignupFieldChange);
 $('btn-search').onclick = search;
-$('uname').addEventListener('keydown', e => { if (e.key==='Enter') $('upass').focus(); });
-$('upass').addEventListener('keydown', e => { if (e.key==='Enter') search(); });
+$('uname').addEventListener('keydown', e => { if (e.key==='Enter') search(); });
 $('btn-back').onclick = () => {
   state.user=null; state.order=null;
   if (state.timer){ clearInterval(state.timer); state.timer=null; }
   if (state.poll){ clearInterval(state.poll); state.poll=null; }
   closeSubModal();
-  $('upass').value='';
+  $('sub-url').value=''; $('sub-qr').replaceChildren();state.subQr=null;state.subShownFor=null;
+  try { sessionStorage.removeItem(orderKey); } catch {}
   applyPublicBrand(state.brand);
   show('search'); flash('');
 };
 $('btn-cancel-flow').onclick = () => {
   if (state.poll){ clearInterval(state.poll); state.poll=null; }
-  if (state.user){ show('user'); $('plans-box').hidden=false; flash(''); }
+  if (state.timer){clearInterval(state.timer);state.timer=null;}
+  state.order=null;
+  if (state.user && !state.user.is_signup){ show('user'); $('plans-box').hidden=false; flash(''); }
   else show('search');
 };
 $('btn-refresh').onclick = refreshOrder;
@@ -638,6 +653,32 @@ $('btn-close-sub').onclick = closeSubModal;
 $('sub-modal').addEventListener('click', (e) => {
   if (e.target === $('sub-modal')) closeSubModal();
 });
+const orderKey='pay-last:'+location.pathname;
+function lastOrder(){
+  try { return Number(sessionStorage.getItem(orderKey)) || 0; } catch { return 0; }
+}
+$('resume-pay').hidden=!lastOrder();
+$('resume-pay').onclick=async()=>{
+  const id=lastOrder();
+  if(!id)return;
+  try{
+    const {order:o}=await api('api/order?id='+id);
+    if(!['paid','pending','processing'].includes(o.status)){
+      flash('این سفارش دیگر فعال نیست. اگر واریز کرده‌اید با پشتیبانی تماس بگیرید.','err');
+      return;
+    }
+    state.user=null;
+    $('u-name').textContent=o.username;
+    $('u-meta').textContent='سفارش شماره '+o.id;
+    $('u-stats').textContent='';
+    if(o.status==='pending'){showPay(o,null);return;}
+    state.order=o;
+    show('pay');
+    $('step-pay').hidden=true;
+    flash('در حال بررسی سفارش…','ok');
+    await refreshOrder();
+  }catch(e){flash(e.message,'err');}
+};
 const shopToken = location.pathname.startsWith('/pay/r/') ? location.pathname.split('/')[3] : '';
 const pilot12=/^12-[a-f0-9]{32}$/.test(shopToken) && location.hash==='#radin';
 if (pilot12) { $('box-login').hidden=true; $('box-signup').hidden=false; state.mode='signup'; }

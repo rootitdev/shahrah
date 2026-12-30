@@ -4,8 +4,10 @@
 </style>
 <header><a href="./">بازگشت</a><h1>ربات فروش</h1><button onclick="load()">بررسی وضعیت</button></header>
 <div id="msg" role="status"></div><details id="directory" hidden>
-<summary><b>مشتریان تلگرام</b><small>اشتراک‌های متصل</small></summary>
-<small>فقط ارتباط‌های تأییدشده با اشتراک‌های موجود نمایش داده می‌شوند. نام تلگرام ممکن است تغییر کند. برای تطبیق از شناسهٔ عددی استفاده کنید.</small>
+<summary><b>مشتریان تلگرام</b><small>اتصال‌ها و درخواست‌ها</small></summary>
+<small>فقط وضعیت «متصل» نشان‌دهندهٔ دسترسی است. نام اشتراک در درخواست‌ها ادعای فرستنده است. نام تلگرام ممکن است تغییر کند. برای تطبیق از شناسهٔ عددی استفاده کنید.</small>
+<select aria-label="وضعیت اتصال" id="linkState" style="display:block;width:100%;margin-top:12px;padding:9px;border-radius:10px;font:inherit;background:#102338;color:#edf5ff;border:1px solid #35516c">
+<option value="">همهٔ وضعیت‌ها</option><option value="linked">متصل</option><option value="pending">در انتظار تأیید</option><option value="rejected">رد شده</option><option value="expired">منقضی</option><option value="replaced">جایگزین شده</option><option value="closed">بسته شده</option></select>
 <input id="filterClients" type="search" dir="auto" style="direction:rtl" placeholder="جست‌وجوی اشتراک، تلگرام یا فروشنده" aria-label="جست‌وجوی مشتری">
 <div class="line"><small id="clientCount" role="status"></small><button id="refreshClients">به‌روزرسانی</button></div>
 <div id="clients"></div><button id="moreClients" hidden>نمایش بیشتر</button>
@@ -18,14 +20,18 @@ const labels={waiting:'منتظر واریز',review:'بررسی دستی',recei
 const directoryBox=document.querySelector('#directory'),searchBox=document.querySelector('#filterClients'),
  clientRows=document.querySelector('#clients'),countLabel=document.querySelector('#clientCount'),
  moreClients=document.querySelector('#moreClients'),refreshClients=document.querySelector('#refreshClients')
+const stateFilter=document.querySelector('#linkState')
+const stateLabels={linked:'متصل',pending:'در انتظار تأیید',rejected:'رد شده',expired:'منقضی',replaced:'جایگزین شده',closed:'بسته شده'}
+const claimTime=new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'})
 let directoryRows=[],visibleClients=25
 function showClients(){
  const q=searchBox.value.trim().toLowerCase()
- const items=directoryRows.filter(x=>[x.user,x.seller,x.aid,x.chat,'@'+x.handle].some(v=>String(v).toLowerCase().includes(q)))
- countLabel.textContent=num(items.length)+' اشتراک'
+ const items=directoryRows.filter(x=>(!stateFilter.value||x.state===stateFilter.value)&&[x.user,x.seller,x.aid,x.chat,'@'+x.handle].some(v=>String(v).toLowerCase().includes(q)))
+ countLabel.textContent=num(items.length)+' مورد'
  moreClients.hidden=items.length<=visibleClients
  clientRows.innerHTML=items.slice(0,visibleClients).map(x=>
   '<section><div class="line" style="border:0;margin:0;padding:0"><bdi><b>'+esc(x.user)+'</b></bdi><bdi>'+(x.handle?'@'+esc(x.handle):'نام تلگرام نامشخص')+'</bdi></div>'+
+  '<div><strong style="color:'+(x.state==='linked'?'#56dfcb':x.state==='rejected'?'#ff9696':'#ffce87')+'">'+esc(stateLabels[x.state])+'</strong>'+(x.stamp?' · <small>'+esc(claimTime.format(x.stamp*1000))+'</small>':'')+'</div>'+
   '<small>شناسهٔ تلگرام: <bdi>'+esc(x.chat)+'</bdi><br>فروشنده: <bdi>'+esc(x.seller)+' (#'+esc(x.aid)+')</bdi></small></section>').join('')
 }
 async function fetchClients(){
@@ -41,7 +47,7 @@ async function fetchClients(){
  finally{refreshClients.disabled=false}
 }
 directoryBox.ontoggle=()=>{if(directoryBox.open&&!directoryBox.hidden)fetchClients();else{directoryRows=[];clientRows.replaceChildren();searchBox.value=''}}
-searchBox.oninput=()=>{visibleClients=25;showClients()}
+stateFilter.onchange=searchBox.oninput=()=>{visibleClients=25;showClients()}
 moreClients.onclick=()=>{visibleClients+=25;showClients()}
 refreshClients.onclick=fetchClients
 async function load(data,notice=''){

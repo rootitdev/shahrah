@@ -32,6 +32,12 @@ def init(config, path):
       CREATE TABLE IF NOT EXISTS wallet(ref TEXT PRIMARY KEY,chat INTEGER,amount INTEGER,ts REAL);
       CREATE TABLE IF NOT EXISTS stars(charge TEXT PRIMARY KEY,oid INTEGER UNIQUE,amount INTEGER);
     """)
+    columns={row[1] for row in db.execute('pragma table_info(claims)')}
+    if 'decision' not in columns:
+        db.execute("ALTER TABLE claims ADD COLUMN decision TEXT DEFAULT 'pending'")
+    if 'handle' not in columns:
+        db.execute("ALTER TABLE claims ADD COLUMN handle TEXT")
+    db.execute("CREATE INDEX IF NOT EXISTS claims_active ON claims(identity,chat) WHERE decision='pending'")
     if 'method' not in [r[1] for r in db.execute('pragma table_info(orders)')]:
         db.execute("alter table orders add column method text default 'card'")
 
@@ -207,20 +213,38 @@ def command(x):
         key=identity(u)
         check(not db.execute('select 1 from links where identity=?',(key,)).fetchone(),'این سرویس قبلاً به حساب دیگری متصل شده است. با پشتیبانی تماس بگیرید.')
         ref=secrets.token_hex(12)
-        db.execute('delete from claims where until_ts<? or (chat=? and identity=?)',(now,chat,key))
-        db.execute('insert into claims values(?,?,?,?)',(ref,key,chat,now+1800))
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            db.execute("""UPDATE claims SET decision='replaced'
+                WHERE identity=? AND chat=? AND decision='pending' AND until_ts>?""",(key,chat,now))
+            db.execute("""INSERT INTO claims(ref,identity,chat,until_ts,handle)
+                VALUES(?,?,?,?,(SELECT username FROM telegram_names WHERE chat=?))""",
+                (ref,key,chat,now+1800,chat))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         return dict(ref=ref)
     if op in ('allow_link','deny_link'):
         check(chat==ADMIN)
         verify_store()
-        r=db.execute('select * from claims where ref=? and until_ts>?',(x['ref'],now)).fetchone()
+        r=db.execute("select * from claims where ref=? and decision='pending' and until_ts>?",(x['ref'],now)).fetchone()
         check(r,'درخواست منقضی یا بررسی شده است.')
         u=next((u for u in customers.users(app,A) if identity(u)==r['identity']),None)
         check(u)
-        if op=='allow_link':
-            link(r['chat'],u)
-            db.execute('delete from claims where identity=?',(r['identity'],))
-        else:db.execute('delete from claims where ref=?',(x['ref'],))
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            decision='approved' if op=='allow_link' else 'rejected'
+            check(db.execute("""UPDATE claims SET decision=? WHERE ref=? AND decision='pending'
+                AND until_ts>?""",(decision,x['ref'],time.time())).rowcount==1)
+            if op=='allow_link':
+                link(r['chat'],u)
+                db.execute("""UPDATE claims SET decision='closed' WHERE identity=?
+                    AND decision='pending' AND until_ts>?""",(r['identity'],now))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         return dict(chat=r['chat'],uid=u['id'])
     if op in ('mine','url'):
         verify_store()

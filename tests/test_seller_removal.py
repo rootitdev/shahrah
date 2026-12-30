@@ -103,15 +103,16 @@ def test_directory_only_owner_current_links(store, tmp_path, monkeypatch):
         return stores.handle(b.app, dict(role="op"), query)["customers"]
 
     b.db.execute(
-        "INSERT INTO claims VALUES(?,?,?,?)", ("pending", b.identity(user), 99, time.time() + 60)
+        "INSERT INTO claims(ref,identity,chat,until_ts) VALUES(?,?,?,?)",
+        ("pending", b.identity(user), 99, time.time() + 60),
     )
     b.command(dict(chat=22, op="devices", uid=9, telegram_name="example"))
-    assert [r["chat"] for r in rows()] == ["22"]
-    assert rows()[0]["handle"] == "example"
+    assert [(r["chat"], r["state"]) for r in rows()] == [("99", "pending"), ("22", "linked")]
+    assert rows()[1]["handle"] == "example"
     b.command(dict(chat=22, op="devices", uid=9, telegram_name=""))
-    assert rows()[0]["handle"] == ""
+    assert rows()[1]["handle"] == ""
     user["created_at"] = "tomorrow"
-    assert not rows()
+    assert [r["state"] for r in rows()] == ["closed"]
 
 
 def test_bot_request_and_decision(store, monkeypatch):
@@ -141,3 +142,48 @@ def test_bot_request_and_decision(store, monkeypatch):
     flow.flow(bot, 55, dict(message_id=7, text="device"), {"from": dict(id=55)}, decision)
     assert deleted == ["exact"]
     assert messages[-1][1]["chat_id"] == 22
+
+
+def test_claim_history_never_grants_access(store, tmp_path, monkeypatch):
+    b, user, _ = store
+    monkeypatch.setitem(sys.modules, "cryptography.fernet", SimpleNamespace(Fernet=None))
+    stores = module("settle-web/stores.py")
+    stores.data = tmp_path
+    b.db.execute("DELETE FROM links")
+
+    def request(chat):
+        return b.command(
+            dict(op="request_link", chat=chat, uid=9, name="demo", telegram_name="guest")
+        )["ref"]
+
+    def states():
+        return {r["state"] for r in stores.customer_directory(b.app)["customers"]}
+
+    original = request(23)
+    new = request(23)
+    assert states() == {"pending", "replaced"}
+    with pytest.raises(b.Denied):
+        b.command(dict(op="allow_link", chat=55, ref=original))
+    with pytest.raises(b.Denied):
+        b.command(dict(op="allow_link", chat=23, ref=new))
+    b.command(dict(op="deny_link", chat=55, ref=new))
+    assert states() == {"replaced", "rejected"}
+    expired = request(24)
+    b.db.execute("UPDATE claims SET until_ts=1 WHERE ref=?", (expired,))
+    request(25)
+    for ref in (new, expired):
+        with pytest.raises(b.Denied):
+            b.command(dict(op="allow_link", chat=55, ref=ref))
+    for chat in (23, 24, 25):
+        assert not b.connected(chat)
+        for op in ("devices", "url"):
+            with pytest.raises(b.Denied):
+                b.command(dict(op=op, chat=chat, uid=9))
+    allowed = request(26)
+    b.command(dict(op="allow_link", chat=55, ref=allowed))
+    assert b.connected(26) == [user]
+    assert states() == {"linked", "expired", "closed", "rejected", "replaced"}
+    assert not b.connected(25)
+    for row in stores.customer_directory(b.app)["customers"]:
+        assert "ref" not in row
+        assert row["handle"] == "guest"
