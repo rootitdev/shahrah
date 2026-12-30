@@ -52,6 +52,11 @@ def deliver(bot,chat,uid):
         if not json.load(result)['ok']:raise Stop('ارسال QR کامل نشد. از «سرویس‌های من» دوباره بگیرید.')
 
 def flow(bot,chat,msg,cb,action):
+    sender=(cb or msg).get('from',{})
+    def request(op,**kw):
+        if sender.get('id')==chat:
+            kw['telegram_name']=sender.get('username','')
+        return rpc(chat,op,**kw)
     btn=bot.button
     admin=bot.manager
     text=msg.get('text','').strip() if not cb else ''
@@ -78,7 +83,7 @@ def flow(bot,chat,msg,cb,action):
         send(f"💳 <b>کارت به کارت · سفارش {bill['id']}</b>\n\nمبلغ قابل پرداخت <b>{bill['rial']:,} ریال</b>\n<code>{bill['card']}</code>\nبه نام {escape(bill['owner'])}\n\n⚠️ مبلغ را دقیق و بدون گرد کردن واریز کنید. فقط کارت به کارت، بدون پایا یا شبا.\n\n⏳ مهلت ارسال رسید {left//60}:{left%60:02d} دقیقه\nپس از واریز، «ارسال رسید» را بزنید و عکس رسید را همین‌جا بفرستید. اطلاعات محرمانه را بپوشانید.\n\nبعد از ارسال رسید می‌توانید ربات را ببندید. پس از تأیید فروشنده، پیام فعال‌سازی، لینک و QR همین‌جا می‌آید.",
              [dict(text='کپی مبلغ ریال',copy_text=dict(text=str(bill['rial']))),dict(text='کپی کارت',copy_text=dict(text=bill['card']))],[btn('ارسال رسید',f"proof:{bill['id']}",'success')],cancel,[support])
     if action in ('new','extend','pending') or action.startswith(('proof:','bill:','wallet:','stars:','renew:')):
-        pending=rpc(chat,'open',resume=action=='pending')
+        pending=request('open',resume=action=='pending')
         if action.startswith('proof:'):
             if not pending or pending['state']!='waiting' or pending['method']!='card' or action!='proof:'+str(pending['id']):
                 return send('این سفارش دیگر در انتظار رسید نیست. اگر واریز کرده‌اید دوباره پرداخت نکنید.',[support],home)
@@ -138,22 +143,47 @@ def flow(bot,chat,msg,cb,action):
         send('درخواست نمایندگی ارسال شد.')
     elif action.startswith('devices:'):
         uid=int(action.split(':')[1])
-        devices=rpc(chat,'devices',uid=uid)['devices']
+        devices=request('devices',uid=uid)['devices']
         nonce=os.urandom(6).hex()
         save('devices',devices=devices,uid=uid,nonce=nonce)
-        rows=[[btn('حذف '+str(i+1)+' · '+(d['model'] or d['os'] or 'دستگاه')[:30]+' '+str(d['last'])[:10],f'drop:{nonce}:{i}')] for i,d in enumerate(devices[:90])]
-        send(f'{len(devices)} دستگاه ثبت شده. برای حذف، دستگاه را انتخاب کنید.',*rows,home)
-    elif action.startswith(('drop:','forget:')):
+        rows=[[btn('درخواست حذف '+str(i+1)+' · '+(d['model'] or d['os'] or 'دستگاه')[:30]+' '+str(d['last'])[:10],f'drop:{nonce}:{i}')] for i,d in enumerate(devices[:90])]
+        send(f'{len(devices)} دستگاه ثبت شده. حذف فقط با تأیید فروشنده انجام می‌شود. برای ارسال درخواست، دستگاه را انتخاب کنید.',*rows,home)
+    elif action.startswith(('drop:','ask_remove:','forget:')):
         cmd,nonce,i=action.split(':')
-        if step!='devices' or nonce!=st['nonce']:raise Stop('دوباره دستگاه را انتخاب کنید.')
+        if cmd=='forget' or step!='devices' or nonce!=st['nonce'] or not i.isdecimal() or int(i)>=len(st['devices']):
+            raise Stop('فهرست دستگاه‌ها را دوباره باز کنید.')
         d=st['devices'][int(i)]
         if cmd=='drop':
             st['confirmed']=i
-            send('دستگاه '+escape(d['model'] or d['os'])+' از فهرست حذف شود؟',[btn('تأیید حذف',f'forget:{nonce}:{i}','danger')],home)
+            send('درخواست حذف '+escape(d['model'] or d['os'] or 'این دستگاه')+' به فروشنده ارسال شود؟',
+                 [btn('ارسال درخواست',f'ask_remove:{nonce}:{i}','primary')],home)
         elif st.get('confirmed')==i:
-            rpc(chat,'forget',uid=st['uid'],handle=d['handle'])
+            info=rpc(chat,'request_removal',uid=st['uid'],handle=d['handle'])
+            ref=info['ref']
+            try:
+                bot.telegram('sendMessage',chat_id=admin,parse_mode='HTML',
+                    text=f"<b>درخواست حذف دستگاه</b>\nاشتراک: <code>{escape(info['name'])}</code>\n"
+                         f"دستگاه: {escape(info['model'])}\nآخرین فعالیت یا ثبت: {escape(info['last'])}\n"
+                         f"شناسهٔ تلگرام مشتری: <code>{chat}</code>\n\n"
+                         "با تأیید شما این دستگاه از فهرست اشتراک حذف و یک جایگاه آزاد می‌شود. مهلت بررسی ۲۴ ساعت است.",
+                    reply_markup={'inline_keyboard':[[btn('تأیید حذف','approve_removal:'+ref,'danger'),btn('رد درخواست','reject_removal:'+ref)]]})
+            except Exception:
+                rpc(chat,'withdraw_removal',ref=ref)
+                raise Stop('ارسال درخواست به فروشنده به مشکل خورد. دوباره تلاش کنید.')
             sessions.pop(chat,None)
-            send('دستگاه حذف شد.',[btn('بازگشت به سرویس',f"account:{st['uid']}")],home)
+            send('درخواست برای فروشنده ارسال شد. هنوز دستگاه حذف نشده است. نتیجه همین‌جا اعلام می‌شود.',home)
+    elif chat==admin and cb and action.startswith(('approve_removal:','reject_removal:')):
+        op,ref=action.split(':')
+        result=rpc(chat,op,ref=ref)
+        status='🟢 دستگاه از فهرست حذف شد.' if op=='approve_removal' else 'درخواست حذف رد شد. دستگاه حذف نشد.'
+        try:
+            bot.telegram('editMessageText',chat_id=admin,message_id=msg['message_id'],
+                         text=msg.get('text','').split('\n\n')[0]+'\n\n'+status,
+                         reply_markup={'inline_keyboard':[]})
+        except Exception:send(status)
+        try:
+            send('اشتراک '+escape(result['name'])+'\n'+status,[btn('دستگاه‌ها',f"devices:{result['uid']}")],to=result['chat'])
+        except Exception:send(status+' ارسال نتیجه به مشتری ناموفق بود.')
     elif chat==admin and text in ('/intro','/logo'):
         save(text[1:])
         send('متن معرفی و خوشامدگویی فروشگاه را در یک پیام تا ۵۱۲ حرف ارسال کنید.' if text=='/intro' else 'لوگوی مربعی فروشگاه را به‌صورت عکس ارسال کنید.',home)
@@ -220,8 +250,8 @@ def flow(bot,chat,msg,cb,action):
         else:send('درخواست اتصال اشتراک رد شد. اگر این اشتراک متعلق به شماست، به پشتیبانی پیام بدهید.',[support],to=result['chat'])
     elif action=='ask_link' and step=='ready' and st.get('target') and not st.get('uid'):
         if not inbox.allow(chat,'claim',2,3600,30):raise Stop('تعداد درخواست‌ها زیاد است. بعداً تلاش کنید.')
-        ref=rpc(chat,'request_link',name=st['name'],uid=st['target'])['ref']
-        handle=msg.get('chat',{}).get('username')
+        ref=request('request_link',name=st['name'],uid=st['target'])['ref']
+        handle=sender.get('username')
         who=('@'+escape(handle) if handle else 'بدون نام کاربری تلگرام')
         send(
             '<b>درخواست اتصال اشتراک به تلگرام</b>\n'
@@ -285,7 +315,7 @@ def flow(bot,chat,msg,cb,action):
         else:note='\nاین سفارش قبلاً بررسی شده است.'
         notice(admin,summary+note,btn('بازگشت به خانه','home','success' if paid else 'danger'))
     elif action in ('mine','extend'):
-        users=rpc(chat,'mine')['users']
+        users=request('mine')['users']
         if action=='extend':
             if not users:return prompt()
             send('کدام اشتراک را تمدید می‌کنید؟',*[[btn(name,f'renew:{uid}')] for uid,name in users[:40]],[btn('ورود نام کاربری','existing')],home)
@@ -297,7 +327,7 @@ def flow(bot,chat,msg,cb,action):
         send('اشتراک موردنظرت را انتخاب کن.',*rows,[btn('تمدید با نام کاربری دیگر','existing')],home)
     elif action.startswith('account:'):
         uid=int(action.split(':')[1])
-        name=next((x for i,x in rpc(chat,'mine')['users'] if i==uid),None)
+        name=next((x for i,x in request('mine')['users'] if i==uid),None)
         if not name:raise Stop('این حساب در دسترس نیست.')
         send('<b>'+escape(name)+'</b>',[btn('لینک اشتراک و QR',f'url:{uid}','primary'),btn('تمدید از نو',f'renew:{uid}')],[btn('دستگاه‌ها',f'devices:{uid}')],home)
     elif action.startswith('url:'):
@@ -322,7 +352,7 @@ def flow(bot,chat,msg,cb,action):
         oid=info['oid']
         if step=='proof' and st['oid']!=oid:raise Stop('شماره سفارش تغییر کرده است. سفارش را بررسی کنید.')
         photo=msg['photo'][-1]
-        rpc(chat,'receipt',oid=oid,proof=photo['file_unique_id'])
+        request('receipt',oid=oid,proof=photo['file_unique_id'])
         try:
             bot.telegram('sendPhoto',chat_id=admin,photo=photo['file_id'],protect_content=True,
               caption=f"رسید سفارش شماره {oid}\nنام کاربری: {info['name']}\n{info['title'][:80]}\n{info['rial']:,} ریال\nقبل از تأیید، مبلغ واریزی را در حساب بانکی خود بررسی کنید.",
@@ -340,7 +370,7 @@ def flow(bot,chat,msg,cb,action):
             return prompt()
         else:
             uid=int(action.split(':')[1])
-            name=next((x for i,x in rpc(chat,'mine')['users'] if i==uid),None)
+            name=next((x for i,x in request('mine')['users'] if i==uid),None)
             if not name:raise Stop('حساب در دسترس نیست.')
             save('ready',uid=uid,name=name,renewal=True)
             return 'list:0'
@@ -384,7 +414,7 @@ def flow(bot,chat,msg,cb,action):
     elif action.startswith(('bill:','wallet:','stars:')):
         mode,nonce=action.split(':')
         if step!='ready' or nonce!=st.get('nonce'):raise Stop('انتخاب بسته را تکرار کنید.')
-        bill=rpc(chat,'create',method='card' if mode=='bill' else mode,**{k:st[k] for k in ('name','mobile','uid','pid','amount','stars') if k in st})
+        bill=request('create',method='card' if mode=='bill' else mode,**{k:st[k] for k in ('name','mobile','uid','pid','amount','stars') if k in st})
         if bill.get('taken'):
             save('name',pid=st['pid'])
             return send('این نام دیگر در دسترس نیست. بسته شما حفظ شد. نام دیگری وارد کنید.',home)

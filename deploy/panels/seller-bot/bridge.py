@@ -21,6 +21,9 @@ def init(config, path):
     db=sqlite3.connect(path,isolation_level=None)
     db.row_factory=sqlite3.Row
     db.executescript("""
+      CREATE TABLE IF NOT EXISTS telegram_names(chat INTEGER PRIMARY KEY, username TEXT, seen INTEGER);
+      CREATE TABLE IF NOT EXISTS removals(ref TEXT PRIMARY KEY, identity TEXT, chat INTEGER,
+        device TEXT, manager INTEGER, expires INTEGER, UNIQUE(identity,device));
       CREATE TABLE IF NOT EXISTS links(identity TEXT PRIMARY KEY,chat INTEGER);
       CREATE TABLE IF NOT EXISTS claims(ref TEXT PRIMARY KEY,identity TEXT,chat INTEGER,until_ts REAL);
       CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, chat INTEGER,
@@ -37,7 +40,7 @@ def balance(chat):
 
 def capacity(uid,n):
     count=app.panel_query('select count(*) as n from user_hwids where user_id=?',[uid])[0]['n']
-    check(count<=n,f'این بسته برای {n} دستگاه است. اکنون {count} دستگاه ثبت شده. از سرویس‌های من، دستگاه‌های اضافه را حذف کنید.')
+    check(count<=n,f'این بسته برای {n} دستگاه است. اکنون {count} دستگاه ثبت شده. در «سرویس‌های من» درخواست حذف دستگاه بدهید و منتظر تأیید فروشنده بمانید.')
 
 def save_panel(app,profile,user,action,fields):
     if action=='renew':
@@ -127,11 +130,48 @@ def make_order(chat,x):
     if method=='wallet':return command(dict(chat=chat,op='spend',oid=oid))
     return dict(payload=db.execute('select request from orders where id=?',(oid,)).fetchone()[0],id=oid,card=card,owner=owner,rial=p['price_toman']*10)
 
+def removal(chat,op,x,now):
+    verify_store()
+    if op=='request_removal':
+        uid=x['uid']
+        user=next((u for u in connected(chat) if u['id']==uid),None)
+        check(user)
+        devices=app.device_access.manage(app,A,dict(id=uid,action='devices'))['devices']
+        device=next((d for d in devices if d['handle']==x['handle']),None)
+        check(device,'دستگاه پیدا نشد. فهرست را دوباره باز کنید.')
+        key=identity(user)
+        db.execute('DELETE FROM removals WHERE expires<=? OR manager!=?',(now,ADMIN))
+        ref=secrets.token_hex(16)
+        created=db.execute('INSERT OR IGNORE INTO removals VALUES(?,?,?,?,?,?)',
+            (ref,key,chat,x['handle'],ADMIN,int(now)+86400))
+        check(created.rowcount==1,'درخواست حذف این دستگاه در انتظار بررسی فروشنده است.')
+        return dict(ref=ref,name=user['username'],model=device['model'] or device['os'] or 'نامشخص',last=str(device['last'])[:16])
+    if op=='withdraw_removal':
+        db.execute('DELETE FROM removals WHERE ref=? AND chat=?',(x['ref'],chat))
+        return {}
+    check(chat==ADMIN)
+    row=db.execute('SELECT * FROM removals WHERE ref=? AND manager=? AND expires>?',(x['ref'],chat,now)).fetchone()
+    check(row,'این درخواست قبلاً بررسی شده یا مهلت آن به پایان رسیده است.')
+    user=next((u for u in connected(row['chat']) if identity(u)==row['identity']),None)
+    check(user,'مالک اشتراک تغییر کرده یا اشتراک حذف شده است.')
+    # The bridge serializes commands. Consume before the external call to prevent replay.
+    check(db.execute('DELETE FROM removals WHERE ref=?',(x['ref'],)).rowcount==1)
+    if op=='approve_removal':
+        app.device_access.manage(app,A,dict(id=user['id'],action='forget',handle=row['device']))
+    return dict(chat=row['chat'],name=user['username'],uid=user['id'])
+
 def command(x):
     chat=x['chat']
     check(type(chat)==int and chat>0)
     op=x['op']
     now=time.time()
+    if 'telegram_name' in x and op in ('mine','devices','url','request_link','create','open','receipt','spend'):
+        name=x['telegram_name'] or ''
+        if re.fullmatch('[a-zA-Z0-9_]{0,32}',name) and (op in ('create','request_link') or
+                db.execute('SELECT 1 FROM links WHERE chat=?',(chat,)).fetchone()):
+            db.execute('''INSERT INTO telegram_names VALUES(?,?,?) ON CONFLICT(chat)
+                DO UPDATE SET username=excluded.username,seen=excluded.seen
+                WHERE username!=excluded.username OR seen<?''',(chat,name,int(now),int(now)-86400))
     if op=='available':
         verify_store()
         return dict(ok=available(x['name']))
@@ -143,7 +183,10 @@ def command(x):
         check(type(dest)==int and dest>0 and type(x['amount'])==int and 0<x['amount']<=500000000)
         check(db.execute('insert or ignore into wallet values(?,?,?,?)',('credit:'+x['nonce'],dest,x['amount'],now)).rowcount==1)
         return dict(amount=balance(dest))
-    if op in ('devices','forget'):
+    if op=='forget':raise Denied('برای حذف دستگاه، درخواست را برای فروشنده بفرستید.')
+    if op in ('request_removal','withdraw_removal','approve_removal','reject_removal'):
+        return removal(chat,op,x,now)
+    if op=='devices':
         verify_store()
         uid=x['uid']
         check(any(u['id']==uid for u in connected(chat)))

@@ -3,12 +3,47 @@
 *{box-sizing:border-box}body{background:#091120;color:#ecf4ff;font:15px/1.9 Tahoma,sans-serif;margin:0 auto;padding:16px;max-width:980px;color-scheme:dark}header,summary,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}a,b{color:#56dfcb}summary{cursor:pointer}h1{font-size:21px}details{background:#111f32;padding:15px;border:1px solid #263d57;border-radius:17px;margin:12px 0;overflow-wrap:anywhere}button,input{font:inherit;border:1px solid #35516c;border-radius:11px;padding:8px 13px;background:#1a304a;color:#fff;min-height:44px}button{cursor:pointer}button:disabled{opacity:.55}.primary{background:#57dfc6;color:#082524}.stop{color:#ffb1ab}input{width:100%;margin:7px 0;direction:ltr;background:#0a1525}small,p{color:#b4c8df}.line,section{border-top:1px solid #284057;padding:12px 0;margin-top:8px}#msg{color:#ffd291;position:sticky;top:0;background:#091120}form{max-width:500px}bdi{direction:ltr}
 </style>
 <header><a href="./">بازگشت</a><h1>ربات فروش</h1><button onclick="load()">بررسی وضعیت</button></header>
-<div id="msg" role="status"></div><main></main>
+<div id="msg" role="status"></div><details id="directory" hidden>
+<summary><b>مشتریان تلگرام</b><small>اشتراک‌های متصل</small></summary>
+<small>فقط ارتباط‌های تأییدشده با اشتراک‌های موجود نمایش داده می‌شوند. نام تلگرام ممکن است تغییر کند. برای تطبیق از شناسهٔ عددی استفاده کنید.</small>
+<input id="filterClients" type="search" dir="auto" style="direction:rtl" placeholder="جست‌وجوی اشتراک، تلگرام یا فروشنده" aria-label="جست‌وجوی مشتری">
+<div class="line"><small id="clientCount" role="status"></small><button id="refreshClients">به‌روزرسانی</button></div>
+<div id="clients"></div><button id="moreClients" hidden>نمایش بیشتر</button>
+</details><main></main>
 <script>
 const main=document.querySelector('main'),msg=document.querySelector('#msg')
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const num=x=>Number(x||0).toLocaleString('fa-IR')
 const labels={waiting:'منتظر واریز',review:'بررسی دستی',receipt:'رسید دریافت شد',checkout:'پرداخت در جریان',paid:'پرداخت شد',expired:'منقضی',cancelled:'لغو شد',rejected:'رد شد',card:'کارت',wallet:'کیف پول',stars:'استار'}
+const directoryBox=document.querySelector('#directory'),searchBox=document.querySelector('#filterClients'),
+ clientRows=document.querySelector('#clients'),countLabel=document.querySelector('#clientCount'),
+ moreClients=document.querySelector('#moreClients'),refreshClients=document.querySelector('#refreshClients')
+let directoryRows=[],visibleClients=25
+function showClients(){
+ const q=searchBox.value.trim().toLowerCase()
+ const items=directoryRows.filter(x=>[x.user,x.seller,x.aid,x.chat,'@'+x.handle].some(v=>String(v).toLowerCase().includes(q)))
+ countLabel.textContent=num(items.length)+' اشتراک'
+ moreClients.hidden=items.length<=visibleClients
+ clientRows.innerHTML=items.slice(0,visibleClients).map(x=>
+  '<section><div class="line" style="border:0;margin:0;padding:0"><bdi><b>'+esc(x.user)+'</b></bdi><bdi>'+(x.handle?'@'+esc(x.handle):'نام تلگرام نامشخص')+'</bdi></div>'+
+  '<small>شناسهٔ تلگرام: <bdi>'+esc(x.chat)+'</bdi><br>فروشنده: <bdi>'+esc(x.seller)+' (#'+esc(x.aid)+')</bdi></small></section>').join('')
+}
+async function fetchClients(){
+ if(refreshClients.disabled)return
+ refreshClients.disabled=true
+ directoryRows=[];showClients();countLabel.textContent='در حال دریافت…'
+ try{
+  const r=await fetch('api/bots',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Store-Action':'1'},body:JSON.stringify({action:'directory'})})
+  if(!r.ok)throw Error()
+  const data=await r.json()
+  if(directoryBox.open&&!directoryBox.hidden){directoryRows=data.customers;visibleClients=25;showClients()}
+ }catch{countLabel.textContent='دریافت فهرست ناموفق بود. دوباره تلاش کنید.'}
+ finally{refreshClients.disabled=false}
+}
+directoryBox.ontoggle=()=>{if(directoryBox.open&&!directoryBox.hidden)fetchClients();else{directoryRows=[];clientRows.replaceChildren();searchBox.value=''}}
+searchBox.oninput=()=>{visibleClients=25;showClients()}
+moreClients.onclick=()=>{visibleClients+=25;showClients()}
+refreshClients.onclick=fetchClients
 async function load(data,notice=''){
 
  msg.textContent='در حال بررسی…'
@@ -18,6 +53,7 @@ async function load(data,notice=''){
  const d=await r.json()
  if(!r.ok)throw Error(d.error||'درخواست ناموفق بود')
  document.querySelector('h1').textContent=d.owner?'مدیریت ربات‌ها':'ربات فروش من'
+ directoryBox.hidden=!d.owner
  main.replaceChildren()
  for(const s of d.items){
  const card=document.createElement('details')

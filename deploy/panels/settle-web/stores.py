@@ -135,8 +135,29 @@ def update(app,owner,a,x):
         pending.unlink()
     else:raise Invalid('عملیات نامعتبر')
 
+def customer_directory(app):
+    live={json.dumps([r['admin_id'],r['id'],r['username'],r['created_at']]):r
+          for r in app.panel_query("""SELECT u.id,u.username,u.admin_id,u.created_at,a.username AS seller
+            FROM users u JOIN admins a ON a.id=u.admin_id WHERE u.admin_id>1""")}
+    result=[]
+    for path in sorted(data.glob('seller[0-9]*.db')):
+        if not re.fullmatch(r'seller[0-9]+',path.stem):continue
+        aid=int(path.stem[6:])
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)) as conn:
+            names=dict(conn.execute('SELECT chat,username FROM telegram_names')) if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='telegram_names'").fetchone() else {}
+            for key,chat in conn.execute('SELECT identity,chat FROM links ORDER BY identity'):
+                user=live.get(key)
+                if user and user['admin_id']==aid:
+                    result.append(dict(user=user['username'],seller=user['seller'],aid=aid,
+                                       chat=str(chat),handle=names.get(chat) or ''))
+    return dict(customers=result)
+
 def handle(app,sess,x):
     owner=sess['role']=='op'
+    if x.get('action')=='directory':
+        require(owner)
+        return customer_directory(app)
     aid=int(x.get('id',0) if owner else sess['admin_id'])
     rows=app.panel_query('SELECT id,username,status FROM admins WHERE id>1'+('' if owner else ' AND id=?'),[] if owner else [aid])
     sellers={r['id']:r for r in rows}
