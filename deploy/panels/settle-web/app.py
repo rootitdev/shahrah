@@ -1793,11 +1793,21 @@ def start_scanner() -> None:
     t.start()
 
 
+def check_renewal_owner(order):
+    rows = panel_query("""SELECT id FROM users
+        WHERE id=? AND admin_id=? AND username=?
+        AND julianday(created_at)<=julianday(?, 'unixepoch')""",
+        [order["user_id"], order["admin_id"], order["username"], order["ts"]])
+    if not rows:
+        raise ValueError("مالک یا هویت اشتراک تغییر کرده است. سفارش باید بررسی شود.")
+
+
 @serialized
 def fulfill_pay_order(order_id: int) -> dict:
     conn = db()
     try:
-        return pay.fulfill_order(conn, order_id, signup_handler=deliver_signup)
+        return pay.fulfill_order(conn, order_id, signup_handler=deliver_signup,
+                                 check_owner=check_renewal_owner)
     finally:
         conn.close()
 
@@ -2347,7 +2357,8 @@ def approve_pay_order(order_id: int, *, admin_id: int | None = None) -> dict:
             raise ValueError("این سفارش مال شما نیست.")
         if row.get("status") != "pending":
             raise ValueError("سفارش در انتظار نیست.")
-        out = pay.fulfill_order(conn, order_id, signup_handler=deliver_signup)
+        out = pay.fulfill_order(conn, order_id, signup_handler=deliver_signup,
+                                check_owner=check_renewal_owner)
     finally:
         conn.close()
     telegram_notify(

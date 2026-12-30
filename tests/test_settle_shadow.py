@@ -34,6 +34,41 @@ def shop(tmp_path, monkeypatch):
     return app
 
 
+@pytest.mark.parametrize("old,billed,new", [(10, 0, 10), (40, 10, 5), (10, 10, 30), (10, 0, 0)])
+def test_web_renewal_preserves_only_outstanding_volume(shop, old, billed, new):
+    db = shop.db()
+    unit = shop.GIB
+    db.execute("INSERT INTO user_track VALUES(1,1,'test',?,0,1,1,0)", (old * unit,))
+    db.execute("INSERT INTO ledger VALUES(1,1,?)", (billed * unit,))
+    db.execute("UPDATE pay_order SET gib=?", (new,))
+
+    def apply(*args):
+        # A concurrent scanner may already see the new pack.
+        db.execute("UPDATE user_track SET last_limit=max(last_limit,?)", (new * unit,))
+        return dict(usage_reset=True, old_limit=old * unit, new_limit=new * unit)
+
+    for _ in range(2):
+        assert shop.pay.fulfill_order(db, 1, apply=apply)["status"] == "paid"
+    assert db.execute("SELECT last_limit FROM user_track WHERE user_id=1").fetchone()[0] == new * unit
+    assert db.execute("SELECT coalesce(sum(last_limit),0) FROM user_track WHERE deleted=1"
+                      ).fetchone()[0] == (old - billed) * unit
+    assert db.execute("SELECT billed_bytes FROM ledger").fetchone()[0] == 0
+    assert db.execute("SELECT debt_toman FROM seller").fetchone()[0] == 750
+    db.close()
+
+
+def test_renewal_rejects_reassigned_user(shop, monkeypatch):
+    monkeypatch.setattr(shop.pay, "apply_topup", lambda *args: pytest.fail("unexpected charge"))
+    with sqlite3.connect(shop.PG_PATH) as panel:
+        panel.execute("UPDATE users SET admin_id=2,created_at='2020-01-01'")
+    with pytest.raises(ValueError):
+        shop.fulfill_pay_order(1)
+    db = shop.db()
+    assert db.execute("SELECT status FROM pay_order").fetchone()[0] == "review"
+    assert not db.execute("SELECT 1 FROM user_track").fetchone()
+    db.close()
+
+
 def test_concurrent_claim(shop):
     started = threading.Event()
     release = threading.Event()

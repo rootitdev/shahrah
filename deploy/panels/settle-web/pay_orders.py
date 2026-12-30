@@ -958,6 +958,7 @@ def fulfill_order(
     *,
     apply: Callable[..., dict] | None = None,
     signup_handler=None,
+    check_owner=None,
 ) -> dict:
     row = conn.execute("SELECT * FROM pay_order WHERE id=?", (order_id,)).fetchone()
     if not row:
@@ -980,7 +981,7 @@ def fulfill_order(
         expire_orders(conn, now)
         raise ValueError("مهلت سفارش گذشته یا در حال پردازش است.")
     try:
-        return _deliver_claim(conn, order_id, order, apply, signup_handler)
+        return _deliver_claim(conn, order_id, order, apply, signup_handler, check_owner)
     except Exception:
         if conn.in_transaction:
             conn.rollback()
@@ -990,7 +991,31 @@ def fulfill_order(
         raise
 
 
-def _deliver_claim(conn, order_id, order, apply, signup_handler):
+def _record_renewal(conn, order, tracked, result, now):
+    """Preserve unbilled volume and start the replacement pack in the same commit."""
+    aid, uid = order["admin_id"], order["user_id"]
+    row = conn.execute("SELECT billed_bytes FROM ledger WHERE admin_id=? AND user_id=?",
+                       (aid, uid)).fetchone()
+    billed = int(row[0]) if row else 0
+    old = max(tracked, int(result.get("old_limit") or 0))
+    if old > billed:
+        archive = conn.execute("""SELECT min(0,coalesce(min(user_id),0))-1 FROM
+            (SELECT user_id FROM user_track UNION ALL SELECT user_id FROM ledger)""").fetchone()[0]
+        conn.execute("""INSERT INTO user_track(admin_id,user_id,username,last_limit,last_used,
+            first_seen,last_seen,deleted) VALUES(?,?,?,?,0,?,?,1)""",
+            (aid, archive, order["username"] + " · دوره قبل", old - billed, now, now))
+    conn.execute("""INSERT INTO user_track(admin_id,user_id,username,last_limit,last_used,
+        first_seen,last_seen,deleted) VALUES(?,?,?,?,0,?,?,0)
+        ON CONFLICT(admin_id,user_id) DO UPDATE SET last_limit=excluded.last_limit,
+        last_used=0,last_seen=excluded.last_seen,deleted=0""",
+        (aid, uid, order["username"], int(result["new_limit"]), now, now))
+    conn.execute("""INSERT INTO ledger(admin_id,user_id,billed_bytes) VALUES(?,?,0)
+        ON CONFLICT(admin_id,user_id) DO UPDATE SET billed_bytes=0""", (aid, uid))
+    conn.execute("""UPDATE waive_request SET status='expired',decided_ts=?
+        WHERE admin_id=? AND user_id=? AND status='pending'""", (now, aid, uid))
+
+
+def _deliver_claim(conn, order_id, order, apply, signup_handler, check_owner):
     created: dict | None = None
     is_signup = bool(int(order.get("is_signup") or 0)) or int(order.get("user_id") or 0) <= 0
     if is_signup:
@@ -1035,6 +1060,14 @@ def _deliver_claim(conn, order_id, order, apply, signup_handler):
                 "created": True,
             }
         else:
+            if check_owner:
+                check_owner(order)
+            # A background scan may already see the replacement limit after apply.
+            previous = conn.execute("""SELECT username,last_limit,deleted FROM user_track
+                WHERE admin_id=? AND user_id=?""", (order["admin_id"], order["user_id"])).fetchone()
+            if previous and (previous[0] != order["username"] or previous[2]):
+                raise ValueError("هویت اشتراک نیاز به بررسی دارد.")
+            tracked = int(previous[1]) if previous else 0
             result = fn(
                 str(order["username"]),
                 float(order["gib"]),
@@ -1079,12 +1112,7 @@ def _deliver_claim(conn, order_id, order, apply, signup_handler):
     )
     conn.execute("DELETE FROM pay_username_reserve WHERE order_id=?", (order_id,))
     if result.get("usage_reset") and order.get("user_id"):
-        # Renewal = full new pack: re-bill whole limit in the settlement ledger.
-        conn.execute(
-            "INSERT INTO ledger(admin_id, user_id, billed_bytes) VALUES(?,?,0) "
-            "ON CONFLICT(admin_id, user_id) DO UPDATE SET billed_bytes=0",
-            (int(order["admin_id"]), int(order["user_id"])),
-        )
+        _record_renewal(conn, order, tracked, result, now)
     conn.commit()
     out = dict(conn.execute("SELECT * FROM pay_order WHERE id=?", (order_id,)).fetchone())
     out["apply"] = result
