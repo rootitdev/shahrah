@@ -56,7 +56,7 @@ def payments(bot,update):
             state('pending:'+charge,'')
             bot.checkout.deliver(bot,chat,result['uid'])
         except Exception:
-            bot.telegram('sendMessage',chat_id=bot.manager,text=f'بررسی پرداخت استار مشتری {chat} ضروری است. شناسه تراکنش {charge}')
+            bot.telegram('sendMessage',chat_id=bot.manager,text=f'⚠️ تکمیل سفارش پس از پرداخت با استار تأیید نشد.\nشناسهٔ تلگرام مشتری: {chat}\nشناسهٔ تراکنش: {charge}\nپیش از تحویل دستی، وضعیت پرداخت و فعال‌سازی اشتراک را بررسی کنید.')
             bot.telegram('sendMessage',chat_id=chat,text='پرداخت ثبت شده، مجدد پرداخت نکنید. سرویس‌های من را بررسی کنید یا /paysupport را بزنید.')
     return True
 

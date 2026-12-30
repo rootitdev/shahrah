@@ -154,7 +154,7 @@ def handle(update):
         return
     except Exception as error:
         print('checkout',type(error).__name__,flush=True)
-        telegram('sendMessage',chat_id=chat['id'],text='نتیجه قطعی نیست. قبل از پرداخت دوباره، با پشتیبانی تماس بگیر.')
+        telegram('sendMessage',chat_id=chat['id'],text='نتیجهٔ عملیات مشخص نشد. قبل از تکرار، وضعیت سفارش را بررسی کنید. اگر پولی پرداخت شده، دوباره واریز نکنید.')
         return
     try:
         catalog=globals().get('home_catalog') if action in ('home','downloads') else None
@@ -172,7 +172,7 @@ def handle(update):
         except Exception:
             payload['reply_markup']['inline_keyboard'].append([button('سفارش باز','pending')])
     if chat['id']==manager and action=='home':
-        payload['text']+='\n\n<b>مدیریت فروش</b>\nتغییر معرفی ربات · /intro\nتغییر لوگو · /logo\nشارژ کیف پول به تومان · <code>/credit ID AMOUNT</code>'
+        payload['text']+='\n\n<b>مدیریت فروش</b>\nمتن معرفی و خوشامدگویی: /intro\nلوگوی فروشگاه: /logo\nبرای شارژ کیف پول، زیر پیام مشتری «شارژ کیف پول» را بزنید یا دستور زیر را با شناسهٔ عددی مشتری و مبلغ به تومان بفرستید.\n<code>/credit ID AMOUNT</code>'
     if starting:
         try:ui.start(telegram,chat['id'])
         except Exception:pass

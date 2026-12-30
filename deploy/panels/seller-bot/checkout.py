@@ -43,7 +43,7 @@ def deliver(bot,chat,uid):
         link_preview_options={'is_disabled':True})
     boundary=os.urandom(18).hex()
     parts=[]
-    for k,v in [('chat_id',str(chat)),('caption','کد اتصال شخصی • برای دیگران ارسال نکنید')]:
+    for k,v in [('chat_id',str(chat)),('caption','کد QR اشتراک شماست. آن را برای دیگران نفرستید.')]:
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
     parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="subscription.png"\r\nContent-Type: image/png\r\n\r\n'.encode(),qr(url),f'\r\n--{boundary}--\r\n'.encode()])
     request=Request('https://api.telegram.org/bot'+bot.token+'/sendPhoto',b''.join(parts),
@@ -105,23 +105,23 @@ def flow(bot,chat,msg,cb,action):
         target=inbox.ticket(key=action.split(':')[1])
         if not target:raise Stop('پیام منقضی شده است.')
         save('fund',dest=target[1])
-        send(f"مبلغ شارژ کیف پول شناسه {target[1]} را به تومان وارد کنید. فقط بعد از بررسی واریز شارژ کنید.",home)
+        send(f"شناسهٔ تلگرام مشتری: <code>{target[1]}</code>\nمبلغی را که می‌خواهید به کیف پول مشتری اضافه شود به تومان وارد کنید. ابتدا واریز را در حساب بانکی بررسی کنید.",home)
     elif chat==admin and step=='fund' and not cb and not text.startswith('/'):
         if not re.fullmatch(r'\d{1,9}',text) or not 0<int(text)<=500000000:raise Stop('مبلغ صحیح به تومان وارد کنید.')
         nonce=os.urandom(10).hex()
         save('credit',dest=st['dest'],amount=int(text),nonce=nonce)
-        send(f"شارژ شناسه {st['dest']} به مبلغ {int(text):,} تومان؟",[btn('تأیید شارژ','credit:'+nonce,'success')],home)
+        send(f"مبلغ شارژ کیف پول مشتری با شناسهٔ تلگرام {st['dest']} برابر است با {int(text):,} تومان. شارژ شود؟",[btn('تأیید شارژ','credit:'+nonce,'success')],home)
     elif chat==admin and text.startswith('/credit '):
-        if not re.fullmatch(r'/credit [0-9]{1,16} [0-9]{1,9}',text):raise Stop('/credit ID AMOUNT')
+        if not re.fullmatch(r'/credit [0-9]{1,16} [0-9]{1,9}',text):raise Stop('پس از /credit ابتدا شناسهٔ عددی تلگرام مشتری و سپس مبلغ به تومان را با فاصله وارد کنید.')
         _,dest,amount=text.split()
         nonce=os.urandom(10).hex()
         save('credit',dest=int(dest),amount=int(amount),nonce=nonce)
-        send(f"شارژ شناسه {dest} به مبلغ {int(amount):,} تومان؟",[btn('تأیید شارژ','credit:'+nonce,'success')],home)
+        send(f"مبلغ شارژ کیف پول مشتری با شناسهٔ تلگرام {dest} برابر است با {int(amount):,} تومان. شارژ شود؟",[btn('تأیید شارژ','credit:'+nonce,'success')],home)
     elif action.startswith('credit:') and chat==admin:
         if step!='credit' or action!='credit:'+st['nonce']:raise Stop('درخواست منقضی شد.')
         result=rpc(chat,'credit',**{k:st[k] for k in ('dest','amount','nonce')})
         sessions.pop(chat,None)
-        send(f"موجودی جدید • {result['amount']:,} تومان")
+        send(f"کیف پول مشتری {st['dest']} شارژ شد.\nموجودی جدید: {result['amount']:,} تومان")
     elif action=='agency':
         save('agency')
         send('درخواست نمایندگی را در یک پیام کوتاه بنویسید. در مرحله بعد یک عکس ارسال کنید.')
@@ -133,7 +133,7 @@ def flow(bot,chat,msg,cb,action):
         if not msg.get('photo'):raise Stop('یک عکس ارسال کنید.')
         if not inbox.allow(chat,'agency',1,86400,30):raise Stop('هر روز یک درخواست مجاز است.')
         key=inbox.ticket(chat=chat)[0]
-        bot.telegram('sendPhoto',chat_id=admin,photo=msg['photo'][-1]['file_id'],caption='درخواست نمایندگی • '+key+'\n'+st['note'],reply_markup={'inline_keyboard':[[btn('پاسخ','reply:'+key)]]})
+        bot.telegram('sendPhoto',chat_id=admin,photo=msg['photo'][-1]['file_id'],caption='درخواست نمایندگی'+'\n'+st['note'],reply_markup={'inline_keyboard':[[btn('پاسخ','reply:'+key)]]})
         sessions.pop(chat,None)
         send('درخواست نمایندگی ارسال شد.')
     elif action.startswith('devices:'):
@@ -156,7 +156,7 @@ def flow(bot,chat,msg,cb,action):
             send('دستگاه حذف شد.',[btn('بازگشت به سرویس',f"account:{st['uid']}")],home)
     elif chat==admin and text in ('/intro','/logo'):
         save(text[1:])
-        send('متن معرفی و خوشامدگویی را بفرست. حداکثر ۵۱۲ حرف.' if text=='/intro' else 'لوگوی مربعی را به صورت عکس بفرست.',home)
+        send('متن معرفی و خوشامدگویی فروشگاه را در یک پیام تا ۵۱۲ حرف ارسال کنید.' if text=='/intro' else 'لوگوی مربعی فروشگاه را به‌صورت عکس ارسال کنید.',home)
     elif chat==admin and step in ('intro','logo') and not cb and not text.startswith('/'):
         if step=='intro':
             if not 1<=len(text)<=512:raise Stop('یک متن کوتاه‌تر از ۵۱۳ حرف بفرست.')
@@ -167,7 +167,7 @@ def flow(bot,chat,msg,cb,action):
             ui.state('logo',msg['photo'][-1]['file_id'])
             inbox.logo(bot,msg['photo'][-1])
         sessions.pop(chat,None)
-        send('ذخیره شد.')
+        send('متن معرفی و خوشامدگویی فروشگاه ذخیره شد.' if step=='intro' else 'لوگوی فروشگاه ذخیره شد.')
     elif action=='help' or (chat==admin and action.startswith('reply:')):
         if action=='help':
             if chat!=admin and not rpc(chat,'customer')['known']:
@@ -179,7 +179,7 @@ def flow(bot,chat,msg,cb,action):
             send('پیام متنی‌ات را همین‌جا بنویس. برای پیگیری، شماره سفارش را بنویس. رمز و لینک اشتراک نفرست.',home)
         else:
             save('support',key=action.split(':')[1])
-            send('پاسخ متنی را بنویس. نام و شناسه تلگرامت ارسال نمی‌شود.',home)
+            send('پاسخ را اینجا بنویسید. ربات آن را بدون نمایش نام و شناسهٔ شما برای مشتری می‌فرستد.',home)
     elif action in ('guest:name','guest:buy','guest:pay'):
         save('support',guest=action.split(':')[1])
         send('سؤالتان را در یک پیام کوتاه بنویسید. رمز، کد و لینک اشتراک نفرستید.',home)
@@ -203,17 +203,34 @@ def flow(bot,chat,msg,cb,action):
         send('شناسه تلگرام شما\n<code>'+str(chat)+'</code>')
     elif action.startswith(('allow_link:','deny_link:')) and chat==admin:
         op,ref=action.split(':')
-        result=rpc(chat,op,ref=ref)
-        send('درخواست بررسی شد.')
+        try:
+            result=rpc(chat,op,ref=ref)
+        except Stop as exc:
+            if str(exc)!='درخواست منقضی یا بررسی شده است.':raise
+            return send('این درخواست دیگر معتبر نیست. اگر برای همین اشتراک و همین شخص درخواست جدیدتری دارید، آن را بررسی کنید. در غیر این صورت از مشتری بخواهید وضعیت را در «سرویس‌های من» ببیند.',home)
+        status='🟢 اتصال اشتراک تأیید شد.' if op=='allow_link' else '🔴 درخواست اتصال رد شد.'
+        try:
+            bot.telegram('editMessageText',chat_id=admin,message_id=msg['message_id'],
+                         text=status+'\nشناسهٔ اشتراک: '+str(result['uid'])+'\nشناسهٔ تلگرام: '+str(result['chat']),
+                         reply_markup={'inline_keyboard':[]})
+        except Exception:
+            send(status)
         if op=='allow_link':
-            send('مالکیت تأیید شد. برای ادامه بسته را انتخاب کنید.',[btn('تمدید اشتراک',f"renew:{result['uid']}")],to=result['chat'])
-        else:send('درخواست تأیید نشد.',[support],to=result['chat'])
+            send('اشتراک به تلگرام شما متصل شد. برای خرید بسته، «تمدید اشتراک» را بزنید.',[btn('تمدید اشتراک',f"renew:{result['uid']}")],to=result['chat'])
+        else:send('درخواست اتصال اشتراک رد شد. اگر این اشتراک متعلق به شماست، به پشتیبانی پیام بدهید.',[support],to=result['chat'])
     elif action=='ask_link' and step=='ready' and st.get('target') and not st.get('uid'):
         if not inbox.allow(chat,'claim',2,3600,30):raise Stop('تعداد درخواست‌ها زیاد است. بعداً تلاش کنید.')
         ref=rpc(chat,'request_link',name=st['name'],uid=st['target'])['ref']
         handle=msg.get('chat',{}).get('username')
-        who=('@'+escape(handle)+' ' if handle else '')+str(chat)
-        send('درخواست دسترسی به '+escape(st['name'])+' از '+who+'\nفقط پس از احراز مالکیت از مسیر قبلی مشتری تأیید کنید. تأیید، لینک و مدیریت دستگاه را در اختیار درخواست‌کننده می‌گذارد.',[btn('مالکیت بررسی شد','allow_link:'+ref,'success'),btn('رد','deny_link:'+ref,'danger')],to=admin)
+        who=('@'+escape(handle) if handle else 'بدون نام کاربری تلگرام')
+        send(
+            '<b>درخواست اتصال اشتراک به تلگرام</b>\n'
+            f"نام اشتراک: <code>{escape(st['name'])}</code>\n"
+            f"درخواست‌کننده: {who}\nشناسهٔ تلگرام: <code>{chat}</code>\n\n"
+            'با تأیید شما، این شخص می‌تواند لینک اشتراک را بگیرد و دستگاه‌ها را مدیریت کند.\n'
+            'از طریق شماره یا گفت‌وگویی که از قبل از مشتری دارید، از او بپرسید آیا این درخواست را خودش فرستاده است. اگر مطمئن نیستید، درخواست را رد کنید.\n\n'
+            'مهلت بررسی ۳۰ دقیقه است. برای همین شخص و اشتراک فقط آخرین درخواست معتبر است.',
+            [btn('تأیید اتصال','allow_link:'+ref,'success'),btn('رد درخواست','deny_link:'+ref,'danger')],to=admin)
         sessions.pop(chat,None)
         send('درخواست برای فروشنده فرستاده شد. نتیجه همین‌جا اعلام می‌شود.',home)
     elif chat==admin and cb and action.startswith(('ok:','approve:','reject:','backproof:')):
@@ -264,7 +281,7 @@ def flow(bot,chat,msg,cb,action):
             except Exception:note+='\n⚠️ ارسال پیام وضعیت به مشتری تأیید نشد.'
             if paid:
                 try:deliver(bot,dest,result['uid'])
-                except Exception:note+='\n⚠️ برای دریافت لینک و QR از «سرویس‌های من» استفاده شود.'
+                except Exception:note+='\n⚠️ ارسال اطلاعات اشتراک کامل نشد. به مشتری بگویید لینک و QR را از «سرویس‌های من» بگیرد.'
         else:note='\nاین سفارش قبلاً بررسی شده است.'
         notice(admin,summary+note,btn('بازگشت به خانه','home','success' if paid else 'danger'))
     elif action in ('mine','extend'):
@@ -308,7 +325,7 @@ def flow(bot,chat,msg,cb,action):
         rpc(chat,'receipt',oid=oid,proof=photo['file_unique_id'])
         try:
             bot.telegram('sendPhoto',chat_id=admin,photo=photo['file_id'],protect_content=True,
-              caption=f"فیش #{oid} · {info['name']}\n{info['title'][:80]}\n{info['rial']:,} ریال\nگردش حساب را بررسی کنید.",
+              caption=f"رسید سفارش شماره {oid}\nنام کاربری: {info['name']}\n{info['title'][:80]}\n{info['rial']:,} ریال\nقبل از تأیید، مبلغ واریزی را در حساب بانکی خود بررسی کنید.",
               reply_markup={'inline_keyboard':[[btn('بررسی و تأیید',f'ok:{oid}','success'),btn('رد فیش',f'reject:{oid}','danger')]]})
         except Exception:
             rpc(chat,'retry',oid=oid,proof=photo['file_unique_id'])

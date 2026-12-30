@@ -47,13 +47,15 @@ def devices(db,admins,now):
         count=prev=0
         for stamp, in stamps:
             if stamp-prev>=policy['gap']*60:count+=1;prev=stamp
-        note=f"🔴 درخواست دستگاه اضافه رد شد\nکاربر {account['username']}\nثبت‌شده {account['devices']} از {account['hwid_limit']} · تلاش‌های ثبت‌شده {row['hits']}"
+        suspended=False
+        note=f"🔴 ثبت دستگاه جدید رد شد\nنام کاربری: {account['username']}\nدستگاه‌های ثبت‌شده: {account['devices']} از {account['hwid_limit']} مجاز\nتعداد تلاش‌های ناموفق: {row['hits']}\nاین عدد تعداد دستگاه‌های متفاوت نیست."
         if policy['enabled'] and admins[a][0] in policy['scope'] and count>=policy['limit'] and prev==t and t>now-120:
             try:
                 m.change(app,db,account,admins[a][0],policy['hours'],now)
-                note+=f"\nتعلیق به مدت {policy['hours']} ساعت"
+                suspended=True
+                note+=f"\nحساب کاربر به مدت {policy['hours']} ساعت تعلیق شد."
             except Exception:note+='\nوضعیت تعلیق نیاز به بررسی دارد.'
-        enqueue(db,admins,a,k,note,now,event if account["status"]=="active" and "تعلیق به مدت" not in note else None)
+        enqueue(db,admins,a,k,note,now,event if account["status"]=="active" and not suspended else None)
         db.commit()
     for hold in list(db.execute('SELECT * FROM holds WHERE until_ts<=?',(now,))):
         a,u=hold['aid'],hold['uid']
@@ -64,8 +66,8 @@ def devices(db,admins,now):
         try:
             account=m.user(app,a,u,hold['born'])
             m.change(app,db,account,admins[a][0],0,now,True)
-            body=f'🟢 تعلیق حساب {u} پایان یافت.'
-        except Exception:body=f'⚠️ رفع تعلیق کاربر {u} نیاز به بررسی دستی دارد.'
+            body=f'🟢 حساب {account["username"]} دوباره فعال شد.'
+        except Exception:body=f'⚠️ رفع تعلیق خودکار برای شناسهٔ کاربر {u} تأیید نشد. وضعیت حساب را در پنل بررسی کنید.'
         enqueue(db,admins,a,f"end:{u}:{hold['until_ts']}",body,now)
         db.commit()
 
@@ -80,23 +82,23 @@ def finance(db,admins,now):
         for table,label in [('settlement','تسویه'),('waive_request','درخواست حذف بدون هزینه')]:
             cond=" AND kind='charge' AND coalesce(method,'')=''" if table=='settlement' else ''
             for i,a,amount in c.execute('SELECT id,admin_id,toman FROM '+table+' WHERE ts>=? AND ts<=?'+cond,(last,now)):
-                if a in admins:enqueue(db,admins,a,f'{table}:{i}',f'{label} ثبت شد · {amount:,} تومان',now)
+                if a in admins:enqueue(db,admins,a,f'{table}:{i}',f'{label} ثبت شد.\nشماره پیگیری: {i}\nمبلغ: {amount:,} تومان',now)
         for a,p in policies.items():
             if a not in admins or a==1:continue
             if p['credit'] and p['ceiling'] and p['amount']>=.9*p['ceiling']:
-                enqueue(db,admins,a,f'credit:{a}:{dt.date()}',f"⚠️ بدهی {p['amount']:,} از سقف {p['ceiling']:,} تومان",now)
+                enqueue(db,admins,a,f'credit:{a}:{dt.date()}',f"⚠️ دست‌کم ۹۰٪ اعتبار مصرف شده است.\nبدهی: {p['amount']:,} تومان\nسقف اعتبار: {p['ceiling']:,} تومان\nبرای ادامهٔ فروش، بدهی را زیر سقف نگه دارید.",now)
             if p['monthly'] and p['due'] and dt.hour>=9:
-                enqueue(db,admins,a,f'due:{a}:{dt.date()}',f"یادآوری تسویه · مانده دوره‌های قبل {p['due']:,} تومان",now)
+                enqueue(db,admins,a,f'due:{a}:{dt.date()}',f"یادآوری تسویه\nبدهی تسویه‌نشده از ماه‌های قبل: {p['due']:,} تومان",now)
         for file in stores.base.glob('seller*/store.json'):
             cfg=stores.read(file)
             if not cfg.get('allowed') or not cfg.get('bot'):continue
             a=int(file.parent.name[6:])
             if now-max(file.stat().st_mtime,stores.read(stores.health/f'{a}.json').get('ok',0))>180:
-                enqueue(db,admins,a,f'bot:{a}:{now//3600}','⚠️ ربات فروش بیش از سه دقیقه پاسخ نداده است.',now)
+                enqueue(db,admins,a,f'bot:{a}:{now//3600}','⚠️ بیش از سه دقیقه است که وضعیت ربات فروش به‌روز نشده است. در تنظیمات فروشگاه «بررسی وضعیت» را بزنید.',now)
         if stores.unit('is-enabled','seller12.service'):
             beat=Path('/var/lib/seller12/telegram-ok')
             if not beat.exists() or now-beat.stat().st_mtime>180:
-                enqueue(db,admins,12,f'bot:12:{now//3600}','⚠️ ارتباط ربات فروش را بررسی کنید.',now)
+                enqueue(db,admins,12,f'bot:12:{now//3600}','⚠️ اتصال ربات فروش تأیید نشد. در تنظیمات فروشگاه «بررسی وضعیت» را بزنید.',now)
         for mode,start,label in [('day',midnight.timestamp()-86400,'دیروز'),('month',app.sales_performance.starts(midnight.timestamp()-1)[-1][0],'ماه گذشته')]:
             if dt.hour<9 or (mode=='month' and controls.clock(now)[1]!=1):continue
             key=f'{mode}:{dt.date()}'
@@ -108,7 +110,7 @@ def finance(db,admins,now):
             for aid in admins:
                 if aid==1:continue
                 n,amount=totals.get(aid,(0,0))
-                enqueue(db,admins,aid,key+str(aid),f'گزارش فروش آنلاین {label}\n{n} سفارش موفق · ارزش تومانی {amount:,} تومان',now)
+                enqueue(db,admins,aid,key+str(aid),f'گزارش فروش آنلاین {label}\nتعداد سفارش‌های پرداخت‌شده: {n}\nمجموع قیمت سفارش‌ها: {amount:,} تومان',now)
             m.put(db,key,True)
     m.put(db,'last',now)
     db.execute('DELETE FROM seen WHERE stamp<?',(now-60*86400,))
@@ -128,7 +130,7 @@ def incoming(db,msg):
             db.execute('DELETE FROM queue WHERE aid=?',(r['aid'],))
             db.execute('REPLACE INTO bindings VALUES(?,?,?,?)',(r['aid'],r['identity'],cid,int(time.time())))
             text='🟢 اعلان‌های شاهراه برای حساب شما فعال شد.'
-        else:text='لینک منقضی یا حساب قبلاً به مدیر دیگری متصل است.'
+        else:text='اتصال انجام نشد. از پنل لینک تازه بگیرید و مطمئن شوید این تلگرام به مدیر دیگری وصل نیست.'
         db.commit()
     api('sendMessage',chat_id=cid,text=text)
 
@@ -151,16 +153,16 @@ def callback(db,q):
         hours=m.get(db,'policy',m.DEFAULT)['hours']
         if op=='ask':
             buttons=[[dict(text=f'تأیید تعلیق {hours} ساعته',callback_data=f'yes{hours}:{event}',style='danger'),dict(text='انصراف',callback_data=f'cancel:{event}')]]
-            notice='برای تعلیق، تأیید کنید.'
+            notice='با تأیید، دسترسی کاربر موقتاً قطع می‌شود.'
         else:
             buttons=[]
-            if op=='cancel':notice='لغو شد.'
+            if op=='cancel':notice='درخواست تعلیق لغو شد.'
             else:
                 u=m.user(app,row['aid'],row['uid'],row['born'])
                 m.check(u)
                 if op=='skip':
                     m.log(db,u,'نادیده گرفته شد',int(time.time()))
-                    notice='اعلان نادیده گرفته شد.'
+                    notice='اعلان بسته شد. وضعیت حساب تغییر نکرد.'
                 else:
                     m.check(op==f'yes{hours}')
                     m.change(app,db,u,admins[row['aid']][0],hours,int(time.time()))
@@ -190,7 +192,7 @@ def telegram():
                             buttons=[[dict(text='مدیریت دستگاه‌ها' if r['event'] else 'مشاهده پنل',url=URL+(('customers' if aid else 'manager') if r['event'] else ''))]]
                             if r['event']:
                                 buttons.append([dict(text='تعلیق موقت',callback_data='ask:'+str(r['event']),style='danger'),dict(text='نادیده گرفتن',callback_data='skip:'+str(r['event']))])
-                            api('sendMessage',chat_id=r['chat'],text=r['body'],protect_content=True,reply_markup={'inline_keyboard':buttons})
+                            api('sendMessage',chat_id=r['chat'],text=r['body'],protect_content=False,reply_markup={'inline_keyboard':buttons})
                         except Exception:
                             if r['tries']<3:
                                 db.execute('UPDATE queue SET tries=tries+1 WHERE id=?',(r['id'],));continue
