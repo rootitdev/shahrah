@@ -57,11 +57,19 @@ def test_exact_scope():
         assert "full:" + host in rule["domain"]
         assert ai.HOSTS[host] == "gemini"
     assert "full:aistudio.google.com" in rule["domain"]
+    for host in ("labs.google", "flow.google.com", "aisandbox-pa.googleapis.com",
+                 "notebooklm.google.com", "stitch.withgoogle.com", "jules.google.com"):
+        assert "full:" + host in rule["domain"]
+    assert len(ai.HOSTS) == sum(map(len, ai.SERVICES.values()))
     assert not set(ai.HOSTS) & {
         "www.google.com",
         "google.com",
         "googleapis.com",
         "accounts.google.com",
+        "mail.google.com",
+        "youtube.com",
+        "googleusercontent.com",
+        "storage.googleapis.com",
     }
     assert d["outbounds"][0]["settings"]["servers"][0]["address"] == "127.0.0.1"
 
